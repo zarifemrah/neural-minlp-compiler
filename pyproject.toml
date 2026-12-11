@@ -1,0 +1,43 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "neural-minlp-compiler"
+version = "0.1.0"
+description = "Polyhedral-Tight Compilation of Hybrid Neural-Nonlinear Surrogates for Real-Time Global Optimization"
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "torch>=2.4",
+    "numpy>=1.26",
+    "scipy>=1.13",
+    "sympy>=1.13",
+    "networkx>=3.3",
+    "onnx>=1.16",
+    "scikit-learn>=1.5",
+    "highspy>=1.7",
+    "pyscipopt>=5.0",
+    "pyomo>=6.7",
+    "omlt>=1.1",
+    "matplotlib>=3.9",
+    "pandas>=2.2",
+    "pydantic>=2.8",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "ruff>=0.6",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/nmc"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"

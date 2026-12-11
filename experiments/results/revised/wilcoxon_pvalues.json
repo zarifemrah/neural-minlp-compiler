@@ -1,0 +1,110 @@
+{
+  "A1_Ours_Q_CDMR_Static_vs_B3_Tsay_RIT_CR": {
+    "p_common": 6.103515625e-05,
+    "n_common": 15,
+    "p_penalized": 6.103515625e-05,
+    "n_all": 15
+  },
+  "A1_Ours_Q_CDMR_Static_vs_B4_SCIP10_2s": {
+    "p_common": 0.0001220703125,
+    "n_common": 14,
+    "p_penalized": 6.103515625e-05,
+    "n_all": 15
+  },
+  "A1_Ours_Q_CDMR_Static_vs_B4_SCIP10_Ref": {
+    "p_common": 0.389404296875,
+    "n_common": 15,
+    "p_penalized": 0.389404296875,
+    "n_all": 15
+  },
+  "A1_Ours_Q_CDMR_R_vs_B3_Tsay_RIT_CR": {
+    "p_common": 6.103515625e-05,
+    "n_common": 15,
+    "p_penalized": 6.103515625e-05,
+    "n_all": 15
+  },
+  "A1_Ours_Q_CDMR_R_vs_B4_SCIP10_2s": {
+    "p_common": 0.0001220703125,
+    "n_common": 14,
+    "p_penalized": 6.103515625e-05,
+    "n_all": 15
+  },
+  "A1_Ours_Q_CDMR_R_vs_B4_SCIP10_Ref": {
+    "p_common": 0.45428466796875,
+    "n_common": 15,
+    "p_penalized": 0.45428466796875,
+    "n_all": 15
+  },
+  "A2_Ours_Q_CDMR_Static_vs_B3_Tsay_RIT_CR": {
+    "p_common": 0.125,
+    "n_common": 4,
+    "p_penalized": 0.015625,
+    "n_all": 15
+  },
+  "A2_Ours_Q_CDMR_Static_vs_B4_SCIP10_2s": {
+    "p_common": 0.015625,
+    "n_common": 7,
+    "p_penalized": 0.072998046875,
+    "n_all": 15
+  },
+  "A2_Ours_Q_CDMR_Static_vs_B4_SCIP10_Ref": {
+    "p_common": 0.015625,
+    "n_common": 7,
+    "p_penalized": 0.072998046875,
+    "n_all": 15
+  },
+  "A2_Ours_Q_CDMR_R_vs_B3_Tsay_RIT_CR": {
+    "p_common": 0.125,
+    "n_common": 4,
+    "p_penalized": 6.103515625e-05,
+    "n_all": 15
+  },
+  "A2_Ours_Q_CDMR_R_vs_B4_SCIP10_2s": {
+    "p_common": 6.103515625e-05,
+    "n_common": 15,
+    "p_penalized": 6.103515625e-05,
+    "n_all": 15
+  },
+  "A2_Ours_Q_CDMR_R_vs_B4_SCIP10_Ref": {
+    "p_common": 6.103515625e-05,
+    "n_common": 15,
+    "p_penalized": 6.103515625e-05,
+    "n_all": 15
+  },
+  "B1_Ours_Q_CDMR_Static_vs_B3_Tsay_RIT_CR": {
+    "p_common": 6.103515625e-05,
+    "n_common": 15,
+    "p_penalized": 6.103515625e-05,
+    "n_all": 15
+  },
+  "B1_Ours_Q_CDMR_Static_vs_B4_SCIP10_2s": {
+    "p_common": 6.103515625e-05,
+    "n_common": 15,
+    "p_penalized": 6.103515625e-05,
+    "n_all": 15
+  },
+  "B1_Ours_Q_CDMR_Static_vs_B4_SCIP10_Ref": {
+    "p_common": 6.103515625e-05,
+    "n_common": 15,
+    "p_penalized": 6.103515625e-05,
+    "n_all": 15
+  },
+  "B1_Ours_Q_CDMR_R_vs_B3_Tsay_RIT_CR": {
+    "p_common": 6.103515625e-05,
+    "n_common": 15,
+    "p_penalized": 6.103515625e-05,
+    "n_all": 15
+  },
+  "B1_Ours_Q_CDMR_R_vs_B4_SCIP10_2s": {
+    "p_common": 6.103515625e-05,
+    "n_common": 15,
+    "p_penalized": 6.103515625e-05,
+    "n_all": 15
+  },
+  "B1_Ours_Q_CDMR_R_vs_B4_SCIP10_Ref": {
+    "p_common": 6.103515625e-05,
+    "n_common": 15,
+    "p_penalized": 6.103515625e-05,
+    "n_all": 15
+  }
+}

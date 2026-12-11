@@ -1,0 +1,285 @@
+% =============================================================================
+% Polyhedral Theory, Certificates, and Convergence for neural-minlp-compiler
+% Target Venue: INFORMS Journal on Computing
+% =============================================================================
+
+\section{Polyhedral Theory, Optimality Certificates, and Convergence}
+\label{sec:theory}
+
+In this section, we establish the theoretical foundations of \texttt{neural-minlp-compiler} (\texttt{nmc}):
+(i) an a-posteriori sandwich optimality and feasibility certificate requiring no constraint qualification, together with an a-priori upper perturbation stability bound under favorable curvature (Theorem~\ref{thm:global_cert});
+(ii) the corrected $P$-split relaxation hierarchy and box sign-reflection invariance (Lemma~\ref{lem:psplit});
+(iii) strict polyhedral dominance and quantitative gap shrinkage of Q-CDMR and conditionally coupled CD-MR over sequential McCormick (Proposition~\ref{prop:cdmr});
+(iv) convexity of the Residual-CROWN width in $\alpha$, optimal slope selection $\alpha^*$, and soundness under sign-changing derivatives (Lemma~\ref{lem:alpha});
+(v) exact local dual sensitivity and a differentiability-free Lagrangian lower bound for budgeted selective OBBT (Proposition~\ref{prop:obbt}); and
+(vi) finite $\tau$-convergence of our iterative refinement engine \texttt{Q-CDMR-R} (Theorem~\ref{thm:convergence}).
+
+\subsection{Standing Notation and Three-Level Surrogate Hierarchy}
+
+Fix an online context $\xi \in \Xi$ with nonempty compact operational polytope
+\begin{equation}
+\label{eq:polytope}
+\mathcal{X}(\xi) := \big\{(x, z) \in [l_x(\xi), u_x(\xi)] \times \mathcal{Z} : A(\xi)x + B(\xi)z \le b(\xi)\big\},
+\end{equation}
+where $\mathcal{Z} \subseteq \mathbb{Z}^{n_d}$ is finite. To keep approximation errors transparent, we distinguish three model layers:
+(1) the ground-truth physical/economic mapping $f_{\mathrm{true}} : \mathcal{X}(\xi) \to \mathbb{R}^m$;
+(2) an optional smooth high-capacity teacher $f_{\mathrm{teacher}}$ trained on $f_{\mathrm{true}}$; and
+(3) the compiled $L$-layer ReLU student $\hat{f}_\phi$ with pre-activations $\tilde{h}^{(\ell)} = W^{(\ell)} h^{(\ell-1)} + b^{(\ell)}$, activations $h^{(\ell)} = \max(0, \tilde{h}^{(\ell)})$ for $\ell = 1, \dots, L-1$, $h^{(0)} = [x; z]$, and $\hat{f}_\phi(x, z) = W^{(L)} h^{(L-1)} + b^{(L)}$.
+When distilling directly from $f_{\mathrm{true}}$, $f_{\mathrm{teacher}} \equiv f_{\mathrm{true}}$; otherwise, uniform discrepancies add by the triangle inequality: $\|f_{\mathrm{true}} - \hat{f}_\phi\|_\infty \le \|f_{\mathrm{true}} - f_{\mathrm{teacher}}\|_\infty + \|f_{\mathrm{teacher}} - \hat{f}_\phi\|_\infty$.
+
+The reference hybrid MINLP $(\mathcal{P}_{\mathrm{ref}}(\xi))$ minimizes
+\begin{equation}
+\label{eq:p_ref}
+J_{\mathrm{ref}}(x, z) := c_0^\top x + d_0^\top z + \Phi_0\big(x, z, f_{\mathrm{ref}}(x, z); \xi\big)
+\end{equation}
+subject to $(x, z) \in \mathcal{X}(\xi)$ and surrogate-dependent \emph{inequality} constraints
+\begin{equation}
+\label{eq:p_ref_cons}
+\Phi_k\big(x, z, f_{\mathrm{ref}}(x, z); \xi\big) \le 0, \qquad k \in \mathcal{K},
+\end{equation}
+where $f_{\mathrm{ref}}$ denotes either $f_{\mathrm{teacher}}$ or $f_{\mathrm{true}}$. Surrogate-independent equality constraints (such as linear battery SoC dynamics $s_{t+1} = \gamma s_t + \sum_k u_{k,t} - d_t$) reside inside $\mathcal{X}(\xi)$ and require no surrogate safety shift. For bilinear couplings $w_i = v_i \cdot y_i$ ($i \in \mathcal{I}_{\mathrm{bil}}$) with objective coefficients $\omega_i$, $\Phi_0$ is affine in $(x, z, y, w)$ and Lipschitz in $y$ over compact $\mathcal{X}(\xi)$. Let $(\mathcal{P}_\phi(\xi))$ denote the exact surrogate MINLP obtained by replacing $f_{\mathrm{ref}}$ with $\hat{f}_\phi$ in~\eqref{eq:p_ref}--\eqref{eq:p_ref_cons}.
+
+% -----------------------------------------------------------------------------
+% THEOREM 1: A-POSTERIORI SANDWICH CERTIFICATE & A-PRIORI CALMNESS BOUND
+% -----------------------------------------------------------------------------
+\subsection{A-Posteriori Sandwich Certificate and A-Priori Perturbation Stability Bound}
+
+\begin{assumption}[Uniform Surrogate Discrepancy and Lipschitz Coupling]
+\label{assump:lipschitz}
+Over $\mathcal{X}(\xi)$, the student satisfies $\sup_{(x, z) \in \mathcal{X}(\xi)} \|f_{\mathrm{ref}}(x, z) - \hat{f}_\phi(x, z)\|_\infty \le \varepsilon$, and $\Phi_0(x, z, \cdot; \xi)$, $\Phi_k(x, z, \cdot; \xi)$ ($k \in \mathcal{K}$) are $L_{\Phi_0}$- and $L_{\Phi_k}$-Lipschitz in $y$ with respect to $\|\cdot\|_\infty$ uniformly over $\mathcal{X}(\xi)$.
+\end{assumption}
+
+\begin{remark}[Certified $\varepsilon$ vs.\ Empirical Lower Estimate $\hat{\varepsilon}$]
+\label{rem:eps_cert}
+When $f_{\mathrm{ref}}$ is itself a ReLU network, $\varepsilon$ can be certified exactly via MILP dual bounds (Section~\ref{sec:method}); for smooth black-box teachers, Hit-and-Run + multi-start PGD yields an empirical \emph{lower estimate} $\hat{\varepsilon} \le \varepsilon$, and an online LP check verifies $\mathcal{X}(\xi) \subseteq \mathcal{X}$. Theorem~\ref{thm:global_cert} holds unconditionally for any valid upper bound $\varepsilon$ satisfying Assumption~\ref{assump:lipschitz}.
+\end{remark}
+
+For any shift parameter $\beta \in \{-\varepsilon, +\varepsilon\}$, let $(\mathcal{P}_{\mathrm{comp}}^{\beta}(\xi))$ denote the compiled MILP relaxation of $(\mathcal{P}_\phi(\xi))$ with shifted inequality constraints $\Phi_k(x, z, y; \xi) + L_{\Phi_k} \beta \le 0$ ($k \in \mathcal{K}$, assuming $\Phi_k$ contains no relaxed bilinear terms) and sound bilinear outer approximations $\mathcal{R}_i$ for $w_i = v_i y_i$ ($i \in \mathcal{I}_{\mathrm{bil}}$). Specifically, in the favorable curvature direction ($\omega_i \alpha_i \ge 0$ for minimization), the \emph{one-sided} underestimation error of Q-CDMR with $M$ uniform tangents on $q_i = v_i^2$ and $n_{\mathrm{p}}$ uniform pieces on $m_i = v_i r_i$ satisfies
+\begin{equation}
+\label{eq:qcdmr_eta}
+\omega_i(v_i y_i - w_i) \;\le\; |\omega_i| \eta_i^+, \qquad
+\eta_i^+ := \frac{|\alpha_i|(v_i^U - v_i^L)^2}{4(M-1)^2} + \frac{(v_i^U - v_i^L)(r_i^U - r_i^L)}{4 n_{\mathrm{p}}}.
+\end{equation}
+(In the unfavorable direction $\omega_i \alpha_i < 0$, $q_i$ is bounded by the single upper secant $q_i \le (v_i^L + v_i^U)v_i - v_i^L v_i^U$, whose maximum gap is $\frac{(v_i^U - v_i^L)^2}{4}$, independent of $M$; thus~\eqref{eq:qcdmr_eta} is strictly a one-sided bound under favorable curvature.) Define $\eta_{\mathrm{tot}}^+ := \sum_{i \in \mathcal{I}_{\mathrm{bil}}} |\omega_i| \eta_i^+$.
+
+\begin{theorem}[A-Posteriori Sandwich Certificate and A-Priori Perturbation Stability Bound]
+\label{thm:global_cert}
+Suppose Assumption~\ref{assump:lipschitz} holds and $(\mathcal{P}_{\mathrm{ref}}(\xi))$ has finite optimal value $J_{\mathrm{ref}}^*$.
+\begin{enumerate}
+    \item \textbf{(Guaranteed True Feasibility)} Any integer-feasible solution $(\hat{x}, \hat{z}, \hat{y}, \hat{w})$ of the tightened MILP $(\mathcal{P}_{\mathrm{comp}}^{+\varepsilon}(\xi))$ satisfies $\Phi_k(\hat{x}, \hat{z}, f_{\mathrm{ref}}(\hat{x}, \hat{z}); \xi) \le 0$ for all $k \in \mathcal{K}$, hence $(\hat{x}, \hat{z})$ is feasible for $(\mathcal{P}_{\mathrm{ref}}(\xi))$ and yields a valid upper bound $\mathrm{UB}_{\mathrm{ref}} := J_{\mathrm{ref}}(\hat{x}, \hat{z}) \ge J_{\mathrm{ref}}^*$.
+    \item \textbf{(Qualification-Free A-Posteriori Sandwich)} Let $\mathrm{LB}_{\mathrm{comp}}^{-\varepsilon}$ be \emph{any} valid MILP dual lower bound for the loosened relaxation $(\mathcal{P}_{\mathrm{comp}}^{-\varepsilon}(\xi))$. Then, even when surrogate-dependent constraints are active at all optima of $(\mathcal{P}_{\mathrm{ref}}(\xi))$,
+    \begin{equation}
+    \label{eq:sandwich}
+    \mathrm{LB}_{\mathrm{ref}} := \mathrm{LB}_{\mathrm{comp}}^{-\varepsilon} - L_{\Phi_0}\varepsilon \;\le\; J_{\mathrm{ref}}^* \;\le\; J_{\mathrm{ref}}(\hat{x}, \hat{z}) =: \mathrm{UB}_{\mathrm{ref}}.
+    \end{equation}
+    \item \textbf{(A-Priori Suboptimality under Upper Perturbation Stability)} Suppose the $2\varepsilon$-tightened problem is feasible and the perturbation value function $V(\delta) := \inf\{J_{\mathrm{ref}}(x, z) : (x, z) \in \mathcal{X}(\xi),\, \Phi_k(x, z, f_{\mathrm{ref}}(x, z); \xi) + L_{\Phi_k}\delta \le 0\;\forall k\}$ satisfies upper perturbation stability at $0^+$ with modulus $\kappa \ge 0$, i.e., $V(2\varepsilon) \le V(0) + 2\kappa\varepsilon$ (with $\kappa = 0$ whenever $\mathcal{K} = \emptyset$). If every bilinear coupling satisfies the favorable-curvature one-sided bound~\eqref{eq:qcdmr_eta} and $(\mathcal{P}_{\mathrm{comp}}^{+\varepsilon}(\xi))$ is solved to absolute MIP gap $\delta_{\mathrm{MIP}} \ge 0$, returning $(\hat{x}^*, \hat{z}^*)$, then
+    \begin{equation}
+    \label{eq:apriori_bound}
+    J_{\mathrm{ref}}(\hat{x}^*, \hat{z}^*) - J_{\mathrm{ref}}^* \;\le\; 2(L_{\Phi_0} + \kappa)\varepsilon + \eta_{\mathrm{tot}}^+ + \delta_{\mathrm{MIP}}.
+    \end{equation}
+\end{enumerate}
+\end{theorem}
+
+\begin{proof}
+\emph{Part 1:} At any integer-feasible point of $(\mathcal{P}_{\mathrm{comp}}^{+\varepsilon}(\xi))$, the Big-$M$/$P$-split encoding enforces $\hat{y} = \hat{f}_\phi(\hat{x}, \hat{z})$ exactly. By Assumption~\ref{assump:lipschitz}, $\Phi_k(\hat{x}, \hat{z}, f_{\mathrm{ref}}(\hat{x}, \hat{z}); \xi) \le \Phi_k(\hat{x}, \hat{z}, \hat{y}; \xi) + L_{\Phi_k}\varepsilon \le 0$ for all $k \in \mathcal{K}$.
+
+\emph{Part 2:} Let $(x^*, z^*)$ be any feasible point of $(\mathcal{P}_{\mathrm{ref}}(\xi))$, and set $y^*_\phi := \hat{f}_\phi(x^*, z^*)$, $w^*_{\phi,i} := v_i^* y^*_{\phi,i}$. By Assumption~\ref{assump:lipschitz}, $\Phi_k(x^*, z^*, y^*_\phi; \xi) - L_{\Phi_k}\varepsilon \le \Phi_k(x^*, z^*, f_{\mathrm{ref}}(x^*, z^*); \xi) \le 0$. Because every ReLU and bilinear outer approximation $\mathcal{R}_i$ is sound, $(x^*, z^*, y^*_\phi, w^*_\phi)$ is feasible for $(\mathcal{P}_{\mathrm{comp}}^{-\varepsilon}(\xi))$ with compiled objective equal to $J_\phi(x^*, z^*)$. Therefore,
+\[
+\mathrm{LB}_{\mathrm{comp}}^{-\varepsilon} \;\le\; J_{\mathrm{comp}}(x^*, z^*, y^*_\phi, w^*_\phi) \;=\; J_\phi(x^*, z^*) \;\le\; J_{\mathrm{ref}}(x^*, z^*) + L_{\Phi_0}\varepsilon.
+\]
+Taking the infimum over all feasible $(x^*, z^*)$ yields~\eqref{eq:sandwich}.
+
+\emph{Part 3:} Let $(x^+_\varepsilon, z^+_\varepsilon)$ achieve $V(2\varepsilon)$ (or within $\gamma \downarrow 0$ of it). Setting $y^+_\phi = \hat{f}_\phi(x^+_\varepsilon, z^+_\varepsilon)$ and $w^+_{\phi,i} = v^+_{\varepsilon,i} y^+_{\phi,i}$, Lipschitz continuity gives $\Phi_k(x^+_\varepsilon, z^+_\varepsilon, y^+_\phi; \xi) + L_{\Phi_k}\varepsilon \le \Phi_k(x^+_\varepsilon, z^+_\varepsilon, f_{\mathrm{ref}}(x^+_\varepsilon, z^+_\varepsilon); \xi) + 2L_{\Phi_k}\varepsilon \le 0$, so $(x^+_\varepsilon, z^+_\varepsilon, y^+_\phi, w^+_\phi)$ is feasible for $(\mathcal{P}_{\mathrm{comp}}^{+\varepsilon}(\xi))$ with compiled objective $J_{\mathrm{comp}}(x^+_\varepsilon, z^+_\varepsilon, y^+_\phi, w^+_\phi) = J_\phi(x^+_\varepsilon, z^+_\varepsilon)$ (exact equality, avoiding any second $\eta_{\mathrm{tot}}^+$ factor). For the $\delta_{\mathrm{MIP}}$-optimal solution $(\hat{x}^*, \hat{z}^*, \hat{y}^*, \hat{w}^*)$, the one-sided bound~\eqref{eq:qcdmr_eta} gives $J_\phi(\hat{x}^*, \hat{z}^*) \le J_{\mathrm{comp}}(\hat{x}^*, \hat{z}^*, \hat{y}^*, \hat{w}^*) + \eta_{\mathrm{tot}}^+$. Chaining inequalities yields
+\begin{align*}
+J_{\mathrm{ref}}(\hat{x}^*, \hat{z}^*)
+&\le J_\phi(\hat{x}^*, \hat{z}^*) + L_{\Phi_0}\varepsilon
+\le J_{\mathrm{comp}}(\hat{x}^*, \hat{z}^*, \hat{y}^*, \hat{w}^*) + \eta_{\mathrm{tot}}^+ + L_{\Phi_0}\varepsilon \\
+&\le J_{\mathrm{comp}}(x^+_\varepsilon, z^+_\varepsilon, y^+_\phi, w^+_\phi) + \delta_{\mathrm{MIP}} + \eta_{\mathrm{tot}}^+ + L_{\Phi_0}\varepsilon \\
+&= J_\phi(x^+_\varepsilon, z^+_\varepsilon) + \delta_{\mathrm{MIP}} + \eta_{\mathrm{tot}}^+ + L_{\Phi_0}\varepsilon
+\le V(2\varepsilon) + 2L_{\Phi_0}\varepsilon + \eta_{\mathrm{tot}}^+ + \delta_{\mathrm{MIP}}.
+\end{align*}
+Applying upper perturbation stability $V(2\varepsilon) \le J_{\mathrm{ref}}^* + 2\kappa\varepsilon$ yields~\eqref{eq:apriori_bound}. Finally, for~\eqref{eq:qcdmr_eta}, on any uniform grid spacing $h = (v^U - v^L)/(M-1)$, $v^2 - (2\bar{v}v - \bar{v}^2) = (v - \bar{v})^2 \le (h/2)^2 = \frac{(v^U - v^L)^2}{4(M-1)^2}$, and piecewise McCormick on $m = v r$ has maximum vertical error $\frac{(v^U - v^L)(r^U - r^L)}{4 n_{\mathrm{p}}}$.
+\end{proof}
+
+% -----------------------------------------------------------------------------
+% LEMMA 1: CORRECTED P-SPLIT HIERARCHY & SIGN-REFLECTION INVARIANCE
+% -----------------------------------------------------------------------------
+\subsection{Corrected $P$-Split Hierarchy and Sign-Reflection Invariance}
+
+Consider an unstable ReLU neuron $h = \max(0, \mathbf{w}^\top x + b)$ over $x \in [l, u] \subset \mathbb{R}^n$ with $L < 0 < U$, partitioned into $P$ nonempty disjoint blocks $\mathcal{I}_1, \dots, \mathcal{I}_P$ with $z_p(x) := \mathbf{w}_{\mathcal{I}_p}^\top x_{\mathcal{I}_p} \in [\underline{z}_p, \overline{z}_p]$. Let $\mathcal{H}_{\mathrm{ideal}} := \mathrm{conv}\{(x, h) \in [l, u] \times \mathbb{R} : h = \max(0, \mathbf{w}^\top x + b)\}$ \citep{anderson2020strong}. The valid Balas disjunctive $P$-split relaxation \citep{balas1998disjunctive,tsay2021partition,kronqvist2025psplit} is
+\begin{align}
+\label{eq:psplit_def}
+\mathcal{H}_P := \mathrm{proj}_{x,h} \Big\{ &(x, h, \sigma, \hat{z}_1, \dots, \hat{z}_P) :
+x \in [l, u],\; \sigma \in [0, 1],\; h \ge 0,\; h \ge \mathbf{w}^\top x + b,\; h \le U\sigma, \nonumber \\
+&h = \sum_{p=1}^P \hat{z}_p + b\sigma,\;
+\underline{z}_p \sigma \le \hat{z}_p \le \overline{z}_p \sigma,\;
+\underline{z}_p(1-\sigma) \le z_p(x) - \hat{z}_p \le \overline{z}_p(1-\sigma),\; \forall p \Big\},
+\end{align}
+where $h \ge \mathbf{w}^\top x + b$ is equivalent to the inactive-branch inequality $\sum_{p=1}^P (z_p(x) - \hat{z}_p) + b(1-\sigma) \le 0$.
+
+\begin{lemma}[$P$-Split Hierarchy and Box Sign-Reflection Invariance]
+\label{lem:psplit}
+For any unstable ReLU neuron over $[l, u]$ and any partition $\mathcal{I}_1, \dots, \mathcal{I}_P$:
+\begin{enumerate}
+    \item \textbf{(Hierarchy; \citealp{tsay2021partition,kronqvist2025psplit})} $\mathcal{H}_{\mathrm{ideal}} = \mathcal{H}_n \subseteq \mathcal{H}_P \subseteq \mathcal{H}_1 = \mathcal{H}_{\mathrm{Big}\text{-}M}$.
+    \item \textbf{(Box Sign-Reflection Invariance)} For any sign vector $s \in \{-1, +1\}^n$, the coordinate reflection $\tilde{x}_i = s_i x_i \in [\min(s_i l_i, s_i u_i), \max(s_i l_i, s_i u_i)]$ and $\tilde{w}_i = s_i w_i$ leaves every block range $[\underline{z}_p, \overline{z}_p]$, $\mathcal{H}_P$, and $\mathcal{H}_{\mathrm{ideal}}$ identically invariant.
+\end{enumerate}
+\end{lemma}
+
+\begin{proof}
+Part~1 follows from \citet{tsay2021partition,kronqvist2025psplit}. For Part~2, since $s_i^2 = 1$, we have $\tilde{w}_i \tilde{x}_i = s_i^2 w_i x_i = w_i x_i$ for every $i$ and every $x \in [l, u]$. Hence every block sum $z_p(x) = \sum_{i \in \mathcal{I}_p} w_i x_i = \sum_{i \in \mathcal{I}_p} \tilde{w}_i \tilde{x}_i$, its box extrema $[\underline{z}_p, \overline{z}_p]$, the defining inequalities of~\eqref{eq:psplit_def}, and $\mathcal{H}_{\mathrm{ideal}}$ are identically invariant under the coordinate bijection $x \mapsto \tilde{x}$.
+\end{proof}
+
+\begin{remark}
+Part~2 shows that penalizing opposing-sign weights inside a $P$-split block over box bounds has no polyhedral effect on $\mathcal{H}_P$: for any box domain, $\overline{z}_p - \underline{z}_p = \sum_{i \in \mathcal{I}_p} |w_i|(u_i - l_i)$ is independent of weight signs. Accordingly, \texttt{nmc} uses the equal-size sorted-contribution partitioning of \citet{tsay2021partition} without any box sign-purity regularizer, and relies on polytope-seeded CROWN bounds over $\mathcal{X}(\xi)$ to capture linear input correlations.
+\end{remark}
+
+% -----------------------------------------------------------------------------
+% PROPOSITION 1: Q-CDMR & CONDITIONALLY COUPLED CD-MR DOMINANCE
+% -----------------------------------------------------------------------------
+\subsection{Polyhedral Dominance of Q-CDMR and Conditionally Coupled CD-MR}
+
+Consider a bilinear product $w = v \cdot y$ where $v = x_k \in [v^L, v^U]$ ($v^L < v^U$) is a network input and $y = \hat{f}_{\phi,i}(x) = b_y + \sum_{j=1}^m c_j h_j \in [y^L, y^U]$ is a neural output with last-layer activations $h_j = \max(0, s_j) \in [0, U_j]$ and binaries $\sigma_j \in \{0, 1\}$. Let $S_{\mathrm{seq}}$ denote the sequential relaxation combining the Big-$M$/$P$-split ReLU relaxation with the output-level McCormick envelope $\mathcal{M}(v, y; [v^L, v^U] \times [y^L, y^U])$.
+
+\paragraph{Lifted Own-Variable Quadratic + Residual-CROWN ($S_{\mathrm{Q\text{-}CDMR}}$).}
+For any slope $\alpha \in \mathbb{R}$, sound Residual-CROWN bounds $r = y - \alpha v \in [r^L, r^U]$, and $M \ge 3$ equally spaced tangent points $\bar{v}_1, \dots, \bar{v}_M \in [v^L, v^U]$,
+\begin{align}
+\label{eq:qcdmr_def}
+S_{\mathrm{Q\text{-}CDMR}}(\alpha, M) := \Big\{ &(x, h, \sigma, y, w, r, q, m) \in S_{\mathrm{seq}} \times \mathbb{R}^3 :
+r = y - \alpha v \in [r^L, r^U],\; w = \alpha q + m, \nonumber \\
+&q \le (v^L + v^U)v - v^L v^U,\;
+q \ge 2\bar{v}_t v - \bar{v}_t^2 \;\; (t = 1, \dots, M), \nonumber \\
+&(v, r, m) \in \mathcal{M}\big(v, r; [v^L, v^U] \times [r^L, r^U]\big) \Big\}.
+\end{align}
+
+\paragraph{Conditionally Coupled Disjunctive McCormick--ReLU ($S_{\mathrm{CD\text{-}MR}}$).}
+For a selected subset $\mathcal{U}_{\mathrm{top}}$ of unstable last-layer neurons, let $[v_{\mathrm{act},j}^L, v_{\mathrm{act},j}^U] \subseteq [v^L, v^U]$ and $[v_{\mathrm{inact},j}^L, v_{\mathrm{inact},j}^U] \subseteq [v^L, v^U]$ be valid conditional bounds on $v$ given $s_j \ge 0$ ($\sigma_j = 1$) and $s_j \le 0$ ($\sigma_j = 0$), respectively. Aggregating remaining neurons into $r_{\mathrm{rem}} = b_y + \sum_{j \notin \mathcal{U}_{\mathrm{top}}} c_j h_j \in [r_{\mathrm{rem}}^L, r_{\mathrm{rem}}^U]$, $S_{\mathrm{CD\text{-}MR}}$ is defined by intersecting $S_{\mathrm{seq}}$ with
+\begin{align}
+\label{eq:cdmr_def}
+&w = w_{\mathrm{rem}} + \sum_{j \in \mathcal{U}_{\mathrm{top}}} c_j w_j, \qquad
+(v, r_{\mathrm{rem}}, w_{\mathrm{rem}}) \in \mathcal{M}\big(v, r_{\mathrm{rem}}; [v^L, v^U] \times [r_{\mathrm{rem}}^L, r_{\mathrm{rem}}^U]\big), \nonumber \\
+&v_{\mathrm{act},j}^L \sigma_j \le v_{j,1} \le v_{\mathrm{act},j}^U \sigma_j, \qquad
+v_{\mathrm{inact},j}^L (1 - \sigma_j) \le v - v_{j,1} \le v_{\mathrm{inact},j}^U (1 - \sigma_j), \nonumber \\
+&v_{\mathrm{act},j}^L h_j \le w_j \le v_{\mathrm{act},j}^U h_j, \qquad
+w_j \ge v_{\mathrm{act},j}^U h_j + U_j v_{j,1} - U_j v_{\mathrm{act},j}^U \sigma_j, \nonumber \\
+&w_j \le v_{\mathrm{act},j}^L h_j + U_j v_{j,1} - U_j v_{\mathrm{act},j}^L \sigma_j, \qquad \forall j \in \mathcal{U}_{\mathrm{top}}.
+\end{align}
+
+\begin{proposition}[Strict Polyhedral Dominance and Quantitative Gap Shrinkage]
+\label{prop:cdmr}
+Let $\mathrm{proj}(\cdot)$ denote projection onto $(x, h, \sigma, y, w)$. Then:
+\begin{enumerate}
+    \item \textbf{(Soundness and Inclusion)} Both $S_{\mathrm{Q\text{-}CDMR}}(\alpha, M)$ and $S_{\mathrm{CD\text{-}MR}}$ are valid relaxations of $\{(x, h, \sigma, y, w) : y = \hat{f}_{\phi,i}(x),\, w = v \cdot y\}$, and $\mathrm{proj}(S_{\mathrm{Q\text{-}CDMR}}(\alpha, M)) \subseteq S_{\mathrm{seq}}$, $\mathrm{proj}(S_{\mathrm{CD\text{-}MR}}) \subseteq S_{\mathrm{seq}}$.
+    \item \textbf{(Quantitative Shrinkage of Q-CDMR)} Let $\Delta_{\mathrm{seq}} := \frac{1}{4}(v^U - v^L)(y^U - y^L)$ be the maximum vertical McCormick error of $S_{\mathrm{seq}}$, and let $\Delta_{\mathrm{Q\text{-}CDMR}}$ be the maximum vertical error of $S_{\mathrm{Q\text{-}CDMR}}(\alpha, M)$ in the favorable curvature direction ($\alpha < 0$ for maximization or $\alpha > 0$ for minimization). Then
+    \begin{equation}
+    \label{eq:shrinkage_factor}
+    \frac{\Delta_{\mathrm{Q\text{-}CDMR}}}{\Delta_{\mathrm{seq}}}
+    \;\le\; \frac{r^U - r^L}{y^U - y^L} + \frac{|\alpha|(v^U - v^L)}{(M - 1)^2 (y^U - y^L)}.
+    \end{equation}
+    Whenever the right-hand side of~\eqref{eq:shrinkage_factor} is strictly less than $1$ and there exists a realizable network point $x^* \in \mathcal{X}(\xi)$ with $v^* = \frac{1}{2}(v^L + v^U)$ and $y^* = \hat{f}_{\phi,i}(x^*) = \frac{1}{2}(y^L + y^U)$, the projection inclusion is strict: $\mathrm{proj}(S_{\mathrm{Q\text{-}CDMR}}(\alpha, M)) \subsetneq S_{\mathrm{seq}}$.
+    \item \textbf{(Necessity and Sufficiency of Conditional Bounds in CD-MR)} For a single unstable neuron $y = h = \max(0, s)$ with $s \in [L_s, U_s]$ ($L_s < 0 < U_s$):
+    \begin{itemize}
+        \item[(i)] If unconditional box bounds $[v_{\mathrm{act}}^L, v_{\mathrm{act}}^U] = [v_{\mathrm{inact}}^L, v_{\mathrm{inact}}^U] = [v^L, v^U]$ are used in~\eqref{eq:cdmr_def}, Fourier--Motzkin elimination of $v_1$ yields $\mathrm{proj}(S_{\mathrm{CD\text{-}MR}}) = S_{\mathrm{seq}}$ identically.
+        \item[(ii)] If $v_{\mathrm{act}}^L > v^L$ (or $v_{\mathrm{act}}^U < v^U$), then $\mathrm{proj}(S_{\mathrm{CD\text{-}MR}}) \subsetneq S_{\mathrm{seq}}$ strictly.
+    \end{itemize}
+\end{enumerate}
+\end{proposition}
+
+\begin{proof}
+\emph{Part 1:} Inclusion into $S_{\mathrm{seq}}$ holds by construction because both formulations retain $(v, y, w) \in \mathcal{M}(v, y; [v^L, v^U] \times [y^L, y^U])$. Validity of $S_{\mathrm{Q\text{-}CDMR}}$ follows from convexity of $v \mapsto v^2$ and soundness of $[r^L, r^U]$. Validity of $S_{\mathrm{CD\text{-}MR}}$ follows by inspecting $\sigma_j \in \{0, 1\}$: at $\sigma_j = 0$, $v_{j,1} = 0$ and $h_j = 0$ force $w_j = 0$; at $\sigma_j = 1$, $v_{j,1} = v \in [v_{\mathrm{act},j}^L, v_{\mathrm{act},j}^U]$ recovers the valid McCormick envelope $\mathcal{M}(v, h_j; [v_{\mathrm{act},j}^L, v_{\mathrm{act},j}^U] \times [0, U_j])$.
+
+\emph{Part 2:} Consider maximization with $\alpha < 0$ (minimization with $\alpha > 0$ is symmetric). For any feasible point with $r = y - \alpha v \in [r^L, r^U]$, the tangent envelope forces $q \ge v^2 - \frac{(v^U - v^L)^2}{4(M-1)^2}$, hence $\alpha q - \alpha v^2 = |\alpha|(v^2 - q) \le \frac{|\alpha|(v^U - v^L)^2}{4(M-1)^2}$. Combining with $m - vr \le \frac{1}{4}(v^U - v^L)(r^U - r^L)$ gives $w - vy \le \frac{|\alpha|(v^U - v^L)^2}{4(M-1)^2} + \frac{1}{4}(v^U - v^L)(r^U - r^L)$; dividing by $\Delta_{\mathrm{seq}}$ proves~\eqref{eq:shrinkage_factor}. At any realizable $x^*$ attaining $(v^*, y^*) = (\frac{1}{2}(v^L + v^U), \frac{1}{2}(y^L + y^U))$, the McCormick upper envelope of $S_{\mathrm{seq}}$ attains $w_{\mathrm{seq}} - v^* y^* = \Delta_{\mathrm{seq}}$ exactly, so $\Delta_{\mathrm{Q\text{-}CDMR}} < \Delta_{\mathrm{seq}}$ implies strict dominance.
+
+\emph{Part 3:} For (i), with $[v_{\mathrm{act}}^L, v_{\mathrm{act}}^U] = [v_{\mathrm{inact}}^L, v_{\mathrm{inact}}^U] = [v^L, v^U]$, $v_1$ appears only in $\max(v^L\sigma, v - v^U(1-\sigma)) \le v_1 \le \min(v^U\sigma, v - v^L(1-\sigma))$ and the last two inequalities of~\eqref{eq:cdmr_def}. Eliminating $v_1$ via Fourier--Motzkin in $w \ge v^U h + U v_1 - U v^U \sigma$ gives $w \ge v^U h - U(v^U - v^L)\sigma$ (dominated by $w \ge v^L h$ since $h \le U\sigma$) and $w \ge v^U h + U v - U v^U$ (the standard McCormick facet); symmetrically, eliminating $v_1$ from the upper bound recovers $w \le v^L h + U v - U v^L$. Thus $\mathrm{proj}(S_{\mathrm{CD\text{-}MR}}) = S_{\mathrm{seq}}$. For (ii), suppose $v_{\mathrm{act}}^L > v^L$ (the case $v_{\mathrm{act}}^U < v^U$ is symmetric), and take any realizable active point with $v \in (v_{\mathrm{act}}^L, v^U)$ and $h = s > 0$ small enough that $v^L h > v^U h + U(v - v^U)$ (e.g., $s = v - 5$ on $v \in [2, 10]$ with $v_{\mathrm{act}}^L = 5$, $U = 5$, evaluated at $v = 6, h = 1$). Then $S_{\mathrm{seq}}$ permits $w = v^L h$ ($= 2$), whereas~\eqref{eq:cdmr_def} enforces $w \ge v_{\mathrm{act}}^L h$ ($= 5 > 2$), establishing strict dominance.
+\end{proof}
+
+\begin{remark}[Relation to RLT and Multivariate McCormick Relaxations]
+Decomposition $v \cdot y = \alpha v^2 + v \cdot (y - \alpha v)$ connects to Reformulation--Linearization Technique (RLT) lifting \citep{sherali1990hierarchy} and multivariate McCormick relaxations of composite products sharing variables \citep{tsoukalas2014multivariate}. Unlike generic RLT (which lifts all cross-products $x_i x_j$) or reduced-space factorable McCormick (which branches continuously on inputs inside spatial B\&B; \citealp{schweidtmann2019deterministic}), Q-CDMR lifts only the \emph{single} diagonal square $v^2$ per bilinear term (zero binaries) and cancels $-\alpha e_k^\top$ analytically inside the backward CROWN linear map over $\mathcal{X}(\xi)$.
+\end{remark}
+
+% -----------------------------------------------------------------------------
+% LEMMA 2: CONVEXITY IN ALPHA & NON-MONOTONE SOUNDNESS
+% -----------------------------------------------------------------------------
+\subsection{Optimal Slope Selection $\alpha^*$ and Non-Monotone Soundness}
+
+\begin{lemma}[Convexity of Residual-CROWN Width and Non-Monotone Soundness]
+\label{lem:alpha}
+Fix a ReLU network $\hat{f}_\phi$, polytope $\mathcal{X}(\xi)$, and pre-computed neuron bounds $(L, U)$, yielding fixed backward CROWN linear maps $A_{\mathrm{low}} x + c_{\mathrm{low}} \le \hat{f}_\phi(x) \le A_{\mathrm{up}} x + c_{\mathrm{up}}$ for all $x \in \mathcal{X}(\xi)$. For output $i$ paired with input $v = x_k$, define the Residual-CROWN bounds
+\[
+r_i^L(\alpha) := \min_{x \in \mathcal{X}(\xi)} \big((A_{\mathrm{low}, i} - \alpha e_k^\top) x + c_{\mathrm{low}, i}\big), \qquad
+r_i^U(\alpha) := \max_{x \in \mathcal{X}(\xi)} \big((A_{\mathrm{up}, i} - \alpha e_k^\top) x + c_{\mathrm{up}, i}\big).
+\]
+Then:
+\begin{enumerate}
+    \item $r_i^L(\alpha)$ is concave, $r_i^U(\alpha)$ is convex, and the Q-CDMR favorable-direction error bound $\Psi_i(\alpha) := \frac{|\alpha|(v^U - v^L)^2}{4(M-1)^2} + \frac{(v^U - v^L)(r_i^U(\alpha) - r_i^L(\alpha))}{4}$ is \textbf{convex} in $\alpha \in \mathbb{R}$. Consequently, minimizing $\Psi_i(\alpha)$ over the sign-constrained half-line $\{\alpha : \omega_i \alpha \ge 0\}$ is a 1-D convex program.
+    \item $S_{\mathrm{Q\text{-}CDMR}}(\alpha, M)$ is a valid relaxation of $w = v \cdot \hat{f}_{\phi,i}(x)$ for \emph{every} $\alpha \in \mathbb{R}$, regardless of whether $\partial \hat{f}_{\phi,i} / \partial x_k$ changes sign across $\mathcal{X}(\xi)$.
+\end{enumerate}
+\end{lemma}
+
+\begin{proof}
+For each fixed $x \in \mathcal{X}(\xi)$, $(A_{\mathrm{up}, i} - \alpha e_k^\top) x + c_{\mathrm{up}, i}$ is affine in $\alpha$; hence its pointwise maximum $r_i^U(\alpha)$ is convex in $\alpha$, and symmetrically $r_i^L(\alpha)$ is concave. Thus $r_i^U(\alpha) - r_i^L(\alpha)$ and $|\alpha|$ are convex, so $\Psi_i(\alpha)$ is convex on $\mathbb{R}$ and on the convex half-line $\{\alpha : \omega_i \alpha \ge 0\}$. Part~2 holds because $r_i(x) = \hat{f}_{\phi,i}(x) - \alpha x_k \in [r_i^L(\alpha), r_i^U(\alpha)]$ follows solely from validity of the CROWN maps, independent of monotonicity of $\hat{f}_{\phi,i}$.
+\end{proof}
+
+% -----------------------------------------------------------------------------
+% PROPOSITION 2: EXACT DUAL SENSITIVITY & LAGRANGIAN LOWER BOUND FOR OBBT
+% -----------------------------------------------------------------------------
+\subsection{Exact Dual Sensitivity and Lagrangian Bound for Selective OBBT}
+
+Consider the root LP relaxation $z_{\mathrm{LP}}(L, U) = \min \{ c^\top v : G(L, U) v \le d(L, U),\, v \in [v_{\min}, v_{\max}] \}$ of the compiled minimization MILP, where each unstable neuron $(\ell, j) \in \mathcal{N}_{\mathrm{unst}}$ includes the global Big-$M$ upper-envelope constraints $h_{\ell j} - U_{\ell j} \sigma_{\ell j} \le 0$ and $h_{\ell j} - s_{\ell j} - L_{\ell j} \sigma_{\ell j} \le -L_{\ell j}$ with optimal dual multipliers $(\nu^{(U)}_{\ell j}, \nu^{(L)}_{\ell j}) \ge 0$ and primal activation indicator $\sigma^*_{\ell j} \in [0, 1]$.
+
+\begin{proposition}[Exact Local Sensitivity and Lagrangian Lower Bound for OBBT]
+\label{prop:obbt}
+Let $z_{\mathrm{LP}}(\mathcal{T})$ denote the optimal root LP objective after tightening $(L_{\ell j}, U_{\ell j})$ to valid bounds $(L'_{\ell j}, U'_{\ell j})$ for $(\ell, j) \in \mathcal{T} \subseteq \mathcal{N}_{\mathrm{unst}}$ (without changing the row/column index structure).
+\begin{enumerate}
+    \item \textbf{(Exact First-Order Sensitivity)} At any nondegenerate primal-dual optimal solution $(v^*, \nu^*)$ of the root LP, the directional derivatives of $z_{\mathrm{LP}}$ with respect to tightening $U_{\ell j}$ (decreasing $U_{\ell j}$) and $L_{\ell j}$ (increasing $L_{\ell j}$) are exact:
+    \begin{equation}
+    \label{eq:obbt_exact_sens}
+    \frac{\partial z_{\mathrm{LP}}}{\partial (-U_{\ell j})} \;=\; \nu^{(U)}_{\ell j} \sigma^*_{\ell j} \;\ge\; 0, \qquad
+    \frac{\partial z_{\mathrm{LP}}}{\partial L_{\ell j}} \;=\; \nu^{(L)}_{\ell j} (1 - \sigma^*_{\ell j}) \;\ge\; 0.
+    \end{equation}
+    In particular, any neuron with $\nu^{(U)}_{\ell j} = \nu^{(L)}_{\ell j} = 0$ yields zero first-order root LP improvement.
+    \item \textbf{(Differentiability-Free Lagrangian Lower Bound)} Let $\nu^{\mathrm{old}} \ge 0$ be any dual-feasible multiplier vector of the pre-tightening LP, and let $(G_{\mathcal{T}}, d_{\mathcal{T}})$ be the post-tightening constraint data. Then, without any nondegeneracy or convexity assumption on $z_{\mathrm{LP}}(L, U)$,
+    \begin{equation}
+    \label{eq:obbt_lagrangian}
+    z_{\mathrm{LP}}(\mathcal{T}) \;\ge\; \min_{v \in [v_{\min}, v_{\max}]} \Big\{ \big(c + G_{\mathcal{T}}^\top \nu^{\mathrm{old}}\big)^\top v - (\nu^{\mathrm{old}})^\top d_{\mathcal{T}} \Big\},
+    \end{equation}
+    which evaluates in $O(\mathrm{nnz}(G_{\mathcal{T}}))$ time via separable minimization over $[v_{\min}, v_{\max}]$.
+\end{enumerate}
+\end{proposition}
+
+\begin{proof}
+\emph{Part 1:} At a nondegenerate LP optimum, the optimal basis $B(L, U)$ is locally constant, so $z_{\mathrm{LP}}(L, U) = \mathcal{L}(v^*(L, U), \nu^*(L, U); L, U)$ is continuously differentiable and the Envelope Theorem gives $\nabla_{(L, U)} z_{\mathrm{LP}} = \nabla_{(L, U)} \mathcal{L}(v^*, \nu^*; L, U)$. Differentiating $\nu^{(U)}_{\ell j}(h^*_{\ell j} - U_{\ell j}\sigma^*_{\ell j}) + \nu^{(L)}_{\ell j}(h^*_{\ell j} - s^*_{\ell j} + L_{\ell j}(1 - \sigma^*_{\ell j}))$ with respect to $-U_{\ell j}$ and $L_{\ell j}$ yields~\eqref{eq:obbt_exact_sens}.
+
+\emph{Part 2:} For any feasible $v$ of the tightened LP ($G_{\mathcal{T}} v \le d_{\mathcal{T}}$, $v \in [v_{\min}, v_{\max}]$) and any $\nu^{\mathrm{old}} \ge 0$, weak Lagrangian duality gives $c^\top v \ge c^\top v + (\nu^{\mathrm{old}})^\top(G_{\mathcal{T}} v - d_{\mathcal{T}})$. Minimizing the right-hand side over the box $[v_{\min}, v_{\max}]$ yields~\eqref{eq:obbt_lagrangian}.
+\end{proof}
+
+Because $\sigma^*_{\ell j}$ is directly available from the root LP solution, \texttt{nmc} ranks unstable neurons for budgeted OBBT by the exact first-order potential $\mathrm{Score}(\ell, j; \xi) := \nu^{(U)}_{\ell j}\sigma^*_{\ell j} U_{\ell j} + \nu^{(L)}_{\ell j}(1 - \sigma^*_{\ell j})|L_{\ell j}| + \epsilon_0 \frac{|L_{\ell j}|U_{\ell j}}{U_{\ell j} - L_{\ell j}}$, avoiding any triangle-apex approximation. The Lagrangian lower bound~\eqref{eq:obbt_lagrangian} is provided as a differentiability-free theoretical guarantee (and verified numerically in our test suite) rather than evaluated inside the online OBBT loop.
+
+% -----------------------------------------------------------------------------
+% THEOREM 2: FINITE CONVERGENCE OF Q-CDMR-R ITERATIVE REFINEMENT
+% -----------------------------------------------------------------------------
+\subsection{Finite $\tau$-Convergence of \texttt{Q-CDMR-R} Iterative Refinement}
+
+To close the bilinear relaxation error $\eta_{\mathrm{tot}}^+$ to an arbitrary global tolerance $\tau > 0$ on the surrogate MINLP $(\mathcal{P}_\phi(\xi))$, \texttt{Q-CDMR-R} embeds $S_{\mathrm{Q\text{-}CDMR}}$ inside an iterative cutting-plane and adaptive partitioning loop inspired by Kelley's method \citep{kelley1960cutting} and Alpine \citep{nagarajan2019adaptive}: at iteration $s$, after solving the compiled MILP to obtain raw dual bound $\mathrm{LB}_s^{\mathrm{MILP}}$ and integer-feasible incumbent $(\hat{x}_s, \hat{z}_s)$, we update the monotonic global bounds $\mathrm{LB}_s := \max(\mathrm{LB}_{s-1}, \mathrm{LB}_s^{\mathrm{MILP}})$ (with $\mathrm{LB}_{-1} = -\infty$) and $\mathrm{UB}_s := \min(\mathrm{UB}_{s-1}, J_\phi(\hat{x}_s, \hat{z}_s))$ (with $\mathrm{UB}_{-1} = +\infty$). We then (a) add Kelley tangent cuts $q_i \ge 2\hat{v}_{i,s} v_i - \hat{v}_{i,s}^2$ wherever $|\omega_i \alpha_i|(\hat{v}_{i,s}^2 - \hat{q}_{i,s}) > 0$, and (b) split the active sub-interval $[v^{(p)}_L, v^{(p)}_U]$ containing $\hat{v}_{i,s}$ at a strictly interior point $\tilde{v} \in [v^{(p)}_L + \rho\Delta_p,\, v^{(p)}_U - \rho\Delta_p]$ ($\rho \in (0, 1/2)$) for violating couplings, recomputing partition-wise Residual-CROWN bounds $[r^{(p)}_L, r^{(p)}_U]$ over $\mathcal{X}(\xi) \cap \{x_k \in [v^{(p)}_L, v^{(p)}_U]\}$ with fixed slope $\alpha_i$.
+
+\begin{theorem}[Finite $\tau$-Convergence of \texttt{Q-CDMR-R}]
+\label{thm:convergence}
+Suppose every bilinear coupling $w_i = v_i y_i$ ($i \in \mathcal{I}_{\mathrm{bil}}$) in $(\mathcal{P}_\phi(\xi))$ satisfies the favorable-curvature condition $\omega_i \alpha_i \ge 0$ (for minimization) with fixed $\alpha_i$, each iteration solves its MILP to absolute gap $\le \tau / 2$, and every coupling with residual McCormick error $\omega_i(\hat{v}_{i,s}\hat{r}_{i,s} - \hat{m}_{i,s}) > \frac{\tau}{4 |\mathcal{I}_{\mathrm{bil}}|}$ or quadratic error $|\omega_i\alpha_i|(\hat{v}_{i,s}^2 - \hat{q}_{i,s}) > \frac{\tau}{4 |\mathcal{I}_{\mathrm{bil}}|}$ is refined. Then:
+\begin{enumerate}
+    \item $\mathrm{LB}_0 \le \mathrm{LB}_1 \le \dots \le J_\phi^* \le \dots \le \mathrm{UB}_1 \le \mathrm{UB}_0$ holds at every iteration; and
+    \item \texttt{Q-CDMR-R} terminates in finitely many iterations with certified global optimality $\mathrm{UB}_s - \mathrm{LB}_s \le \tau$ for the surrogate MINLP $(\mathcal{P}_\phi(\xi))$.
+\end{enumerate}
+\end{theorem}
+
+\begin{proof}
+\emph{Part 1:} Each iteration only adds valid Kelley tangents and valid disjunctive sub-interval partitions with sound Residual-CROWN bounds, so $\mathrm{LB}_s^{\mathrm{MILP}} \le J_\phi^*$ holds at every iteration and $\mathrm{LB}_s = \max(\mathrm{LB}_{s-1}, \mathrm{LB}_s^{\mathrm{MILP}})$ is monotonically non-decreasing with $\mathrm{LB}_s \le J_\phi^*$. Symmetrically, $(\hat{x}_s, \hat{z}_s)$ is integer-feasible for the exact ReLU encoding and all surrogate-independent constraints of $(\mathcal{P}_\phi(\xi))$, so $\mathrm{UB}_s = \min(\mathrm{UB}_{s-1}, J_\phi(\hat{x}_s, \hat{z}_s)) \ge J_\phi^*$ is non-increasing.
+
+\emph{Part 2:} Suppose for contradiction that $\mathrm{UB}_s - \mathrm{LB}_s > \tau$ for all $s \ge 0$. Since each MILP is solved within $\tau / 2$ (so $J_{\mathrm{comp}}(\hat{x}_s, \hat{z}_s, \hat{y}_s, \hat{w}_s) - \mathrm{LB}_s^{\mathrm{MILP}} \le \tau / 2$), the realized bilinear relaxation gap at $(\hat{x}_s, \hat{z}_s)$ satisfies $\sum_{i \in \mathcal{I}_{\mathrm{bil}}} \omega_i(\hat{v}_{i,s}\hat{y}_{i,s} - \hat{w}_{i,s}) > \tau / 2$. Hence at least one $i \in \mathcal{I}_{\mathrm{bil}}$ has either quadratic error $|\omega_i \alpha_i|(\hat{v}_{i,s}^2 - \hat{q}_{i,s}) > \frac{\tau}{4|\mathcal{I}_{\mathrm{bil}}|}$ or residual McCormick error $\omega_i(\hat{v}_{i,s}\hat{r}_{i,s} - \hat{m}_{i,s}) > \frac{\tau}{4|\mathcal{I}_{\mathrm{bil}}|}$.
+Because $v_i \in [v_i^L, v_i^U]$ is compact:
+(i) each Kelley tangent cut ensures that for any subsequent point $v$ within distance $\delta_q := \sqrt{\frac{\tau}{4|\mathcal{I}_{\mathrm{bil}}||\omega_i\alpha_i|}}$ of $\hat{v}_{i,s}$, the quadratic gap satisfies $v^2 - q \le (v - \hat{v}_{i,s})^2 \le \delta_q^2$, so at most $\lceil (v_i^U - v_i^L)/\delta_q \rceil$ quadratic refinements can occur;
+(ii) each interior partition split with margin $\rho \in (0, 1/2)$ reduces the containing sub-interval length by at least a factor $(1 - \rho)$, and since Residual-CROWN bounds with fixed $\alpha_i$ only tighten on sub-intervals (always contained in $[r_i^L, r_i^U]$), once any sub-interval has width $\le \delta_m := \frac{\tau}{|\mathcal{I}_{\mathrm{bil}}||\omega_i|(r_i^U - r_i^L)}$, its McCormick error is $\le \frac{1}{4}\delta_m(r_i^U - r_i^L) = \frac{\tau}{4|\mathcal{I}_{\mathrm{bil}}|}$. Compactness of $[v_i^L, v_i^U]$ implies only finitely many splits can occur before every active sub-interval has width $\le \delta_m$, a contradiction.
+\end{proof}
+
+\begin{remark}[Practical Top-$k$ Refinement]
+Theorem~\ref{thm:convergence} refines every violating coupling at each iteration. Under tight online wall-clock budgets, our implementation refines the top-$k$ largest-error couplings per iteration (keeping MILP size compact); because every violating coupling is eventually selected once larger errors shrink, finite convergence is preserved whenever $k \ge 1$.
+\end{remark}

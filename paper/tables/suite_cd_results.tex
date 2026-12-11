@@ -1,0 +1,26 @@
+\begin{table}[t]
+\centering
+\caption{Pure-ReLU Benchmark (Suite C1, 20 Instances, including OMLT 1.2) and Unfavorable-Curvature Bilinear Benchmarks (Suite D1 1-Layer, 20 Instances; Suite D2 2-Hidden-Layer, 15 Instances, using general multi-layer CROWN conditional bounds). \texttt{Root Gap to $z^*$} (all suites) and Suite D1/D2 \texttt{MIP/Dual Gap} are measured against the common reference optimum $z^*$; Suite C1 \texttt{MIP/Dual Gap} reports each solver's certified incumbent-to-dual gap.}
+\label{tab:suite_cd}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{llrrrrrr}
+\toprule
+Suite & Variant & Feas. & Time (s) & Root Gap to $z^*$ & MIP/Dual Gap & Unstable & True Obj. \\
+\midrule
+C1: 6D Nonconvex & Vanilla Big-$M$ + IBP (B1) & 11/20 & 2.002 & 288.0\% & 295.18\% & 64 & -0.667 \\
+ & Vanilla $P$-split + IBP (B2) & 4/20 & 2.001 & 131.3\% & 252.46\% & 64 & 0.928 \\
+ & OMLT 1.2 Big-$M$ & 8/20 & 1.959 & 288.0\% & 579.73\% & 64 & -0.375 \\
+ & Tsay RIT + Poly-CROWN (B3) & 20/20 & 0.239 & 37.3\% & 0.01\% & 47 & -2.075 \\
+ & \textbf{NMC (Ours)} & 20/20 & 0.255 & 35.8\% & 0.02\% & 43 & -2.125 \\
+\midrule
+D1: Unfav. (1-Layer) & Sequential McCormick & 20/20 & 0.0064 & 8.3\% & 6.9\% & 8 & 262.8 \\
+ & Q-CDMR (Unfavorable Sign) & 20/20 & 0.0079 & 8.3\% & 6.9\% & 8 & 262.8 \\
+ & \textbf{Coupled CD-MR (Ours)} & 20/20 & 0.0132 & 8.3\% & 3.0\% & 8 & 254.6 \\
+\midrule
+D2: Unfav. (2-Layer) & Sequential McCormick & 15/15 & 0.0253 & 10.0\% & 8.2\% & 16 & 337.0 \\
+ & Q-CDMR (Unfavorable Sign) & 15/15 & 0.0311 & 10.0\% & 8.2\% & 16 & 337.0 \\
+ & \textbf{Coupled CD-MR (Ours)} & 15/15 & 0.0367 & 9.2\% & 2.8\% & 16 & 326.7 \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}

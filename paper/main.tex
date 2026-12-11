@@ -1,0 +1,192 @@
+\documentclass[11pt]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{hyperref}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{natbib}
+\usepackage{microtype}
+
+\newtheorem{theorem}{Theorem}
+\newtheorem{proposition}{Proposition}
+\newtheorem{lemma}{Lemma}
+\newtheorem{assumption}{Assumption}
+\newtheorem{remark}{Remark}
+
+\input{results_macros.tex}
+
+\title{\textbf{Certified Polyhedral-Tight Compilation and Iterative Refinement for Hybrid Neural--Bilinear MINLPs}}
+\author{Emrah Zarifoglu, Ph.D.\\
+\small Independent Research in Operations Research and Artificial Intelligence\\
+\small \texttt{emrah.zarifoglu@utexas.edu} \quad $\cdot$ \quad \href{https://github.com/zarifemrah/neural-minlp-compiler}{\texttt{github.com/zarifemrah/neural-minlp-compiler}}}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Industrial decision-making in power systems dispatch and multi-product revenue management increasingly embeds learned neural surrogates inside Mixed-Integer Nonlinear Programs (MINLPs) subject to tight operational runtime budgets. Existing neural-to-MIP toolkits (\texttt{OMLT}, \texttt{reluMIP}, \texttt{PySCIPOpt-ML}, \texttt{JANOS}) and recent relaxation-informed training methods treat neural surrogates as isolated ReLU blocks over box domains, leaving large relaxation gaps whenever neural outputs are \emph{bilinearily coupled} to operational decision variables (such as dispatch power $\times$ learned marginal cost or price $\times$ learned demand). We introduce \texttt{neural-minlp-compiler} (\texttt{nmc}), an open-source offline/online compilation and refinement framework that co-designs: (i) \emph{Two-Phase Polyhedral-Tight Distillation (PTD)} over the operational polytope $\mathcal{X}(\xi)$ with exact affine normalization folding and accuracy-recovery fine-tuning; (ii) a symbolic coupling pass introducing \emph{Lifted Own-Variable Quadratic + Residual-CROWN (Q-CDMR)} with zero additional binary variables and convex optimal slope selection $\alpha^*$ for favorable-curvature couplings, paired with \emph{Conditionally Coupled Disjunctive McCormick--ReLU (CD-MR)} for unfavorable-curvature couplings; (iii) millisecond polytope-seeded CROWN propagation and exact dual-primal selective OBBT; and (iv) \texttt{Q-CDMR-R}, a convergent Kelley-cut and adaptive partition-wise Residual-CROWN refinement engine that certifies global optimality on the surrogate MINLP. We prove a qualification-free a-posteriori sandwich certificate and upper perturbation stability bound (Theorem~\ref{thm:global_cert}), strict polyhedral dominance and quantitative gap shrinkage of Q-CDMR and conditionally coupled CD-MR (Proposition~\ref{prop:cdmr}), convexity of Residual-CROWN width in $\alpha$ (Lemma~\ref{lem:alpha}), exact OBBT dual sensitivity with a differentiability-free Lagrangian lower bound (Proposition~\ref{prop:obbt}), and finite $\tau$-convergence of \texttt{Q-CDMR-R} (Theorem~\ref{thm:convergence}). Across 100 multi-seed benchmark instances spanning non-degenerate valve-point energy dispatch MPC, 10-SKU psychological-cliff pricing, 6D nonconvex optimization, and 1- and 2-layer unfavorable-curvature procurement on open-source HiGHS 1.16.1 and SCIP 10.0, \texttt{nmc} substantially tightens certified MINLP gaps over vanilla Big-$M$, $P$-split, \texttt{OMLT 1.2}, relaxation-informed training with matched CROWN bounds, and 2\,s SCIP 10 spatial branch-and-bound, achieves up to $2.6\times$ tighter gaps than 6\,s SCIP 10 on own-slope-dominated pricing, cuts unfavorable-curvature dual gaps by $2.3\times$--$2.9\times$ via conditionally coupled CD-MR, and eliminates ground-truth inventory violations via safety shifting.
+\end{abstract}
+
+% =============================================================================
+\section{Introduction}
+\label{sec:intro}
+
+Embedding trained machine learning predictors inside mixed-integer optimization models---often termed \emph{constraint learning} or \emph{surrogate-based global optimization} \citep{lombardi2017empirical,fajemisin2024optimization,maragno2025mixed}---has become a central paradigm in Operations Research. In \emph{grid-scale microgrid and battery energy dispatch} (Model Predictive Control, MPC), operators optimize discrete staging/commitment modes and continuous power flows against neural surrogates capturing non-smooth valve-point loading ripples \citep{walters1993genetic}, thermal feeder congestion thresholds, and battery depth-of-discharge degradation cliffs. In \emph{multi-product markdown pricing} \citep{ferreira2016analytics,biggs2021model}, retailers maximize revenue $\sum_{i,t} p_{i,t}\hat{d}_i(\mathbf{p}_t)$ over substitutable SKUs whose demand exhibits psychological price-ending cliffs and comparison-shopping cross-SKU switching, subject to price ladders, markdown budgets, and cross-period inventory caps.
+
+In both domains, linear and quadratic surrogates fail to capture sharp regime kinks (achieving $R^2$ well below neural surrogates and yielding markedly inferior operational decisions), motivating ReLU neural network surrogates. However, translating \emph{hybrid neural--bilinear MINLPs} into tractable global optimization models exposes three structural bottlenecks in existing toolkits (\texttt{OMLT}, \citealp{ceccon2022omlt}; \texttt{reluMIP}, \citealp{lueg2021relumip}; \texttt{PySCIPOpt-ML}, \citealp{turner2024pyscipoptml}; \texttt{JANOS}, \citealp{bergman2022janos}):
+\begin{enumerate}
+    \item \textbf{Uncoupled Bilinear Products:} When a neural output $y_i = \hat{f}_i(x)$ multiplies an operational decision variable $v_i = x_k$, existing pipelines encode the ReLU network first and hand $v_i \cdot y_i$ to loose sequential McCormick envelopes \citep{mccormick1976computability,alkhayyal1983jointly} or slow spatial branch-and-bound (sB\&B). Static outer approximations without refinement cannot certify global optimality on the surrogate MINLP, whereas naive piecewise McCormick introduces binary variables that compound with ReLU binaries.
+    \item \textbf{Box-Bound Training vs.\ Polytope-Aware Co-Design:} Standard training ignores downstream MIP relaxation tightness, while recent relaxation-informed training \citep{tsay2026rit} and stability-guided pruning \citep{xiao2019training,pham2026pruning} operate primarily over unconstrained input boxes without co-designing surrogates for downstream bilinear coupling.
+    \item \textbf{Offline/Online Separation and Constraint Feasibility:} Full optimization-based bound tightening (OBBT) across all neurons violates tight online budgets \citep{badilla2023obbt}, while ignoring surrogate-to-truth discrepancy $\varepsilon$ causes systematic violations of ground-truth operational constraints (such as inventory caps).
+\end{enumerate}
+
+\paragraph{Contributions.} We address these gaps through \texttt{neural-minlp-compiler} (\texttt{nmc}), making four methodological, theoretical, and empirical contributions:
+\begin{itemize}
+    \item \textbf{Lifted Own-Variable Quadratic + Residual-CROWN (Q-CDMR) and Convergent Refinement (\texttt{Q-CDMR-R}):} For favorable-curvature bilinear couplings, we decompose $v \cdot y = \alpha v^2 + v \cdot r$, outer-approximate $v^2$ with zero binaries, cancel $-\alpha e_k^\top$ analytically inside the backward CROWN linear map over $\mathcal{X}(\xi)$, and select $\alpha^*$ by solving a 1-D convex program (Lemma~\ref{lem:alpha}). Wrapping Q-CDMR inside an adaptive Kelley-cut and partition-wise Residual-CROWN loop (\texttt{Q-CDMR-R}) delivers finitely convergent certified global optimality on the surrogate MINLP (Theorem~\ref{thm:convergence}).
+    \item \textbf{Conditionally Coupled CD-MR for Unfavorable Curvature:} We prove that naive disjunctive disaggregation of $v$ in single-neuron McCormick--ReLU is redundant with sequential McCormick via Fourier--Motzkin elimination, and show that incorporating conditional active-branch bounds $[v_{\mathrm{act}}^L, v_{\mathrm{act}}^U]$ strictly tightens the relaxation (Proposition~\ref{prop:cdmr}) on unfavorable-curvature couplings where Q-CDMR tangents cannot tighten.
+    \item \textbf{Rigorous Certificates and Exact Dual-Primal OBBT:} We prove a qualification-free a-posteriori sandwich certificate (Theorem~\ref{thm:global_cert}) that remains valid even when surrogate-dependent constraints are active, and derive exact local sensitivities and a differentiability-free Lagrangian lower bound for budgeted selective OBBT (Proposition~\ref{prop:obbt}).
+    \item \textbf{Reproducible Multi-Seed Empirical Validation:} Across 100 multi-seed instances on genuinely nonlinear benchmarks (where OLS and quadratic surrogates fail our $R^2$ gate), direct benchmarks against \texttt{OMLT 1.2}, \texttt{Tsay RIT} with matched polytope-CROWN bounds, and \texttt{SCIP 10.0} at 2\,s, 6\,s, and 60\,s budgets, plus an 8-way factorial ablation, a 1-/2-layer unfavorable-curvature study, and a ground-truth feasibility audit, we demonstrate substantial certified MINLP gap reductions over real-time baselines, up to $2.6\times$ tighter gaps than 6\,s SCIP 10 on own-slope-dominated pricing, $2.3\times$--$2.9\times$ dual gap cuts via conditionally coupled CD-MR, and zero ground-truth constraint violations via safety shifting (while candidly documenting Suite~A1 true-cost and long-horizon B\&B tradeoffs).
+\end{itemize}
+
+% =============================================================================
+\section{Related Work}
+\label{sec:related}
+
+\paragraph{MIP Formulations and Global Optimization of Embedded Neural Networks.}
+Early MILP encodings of ReLU networks used Big-$M$ constraints with interval or LP-tightened bounds \citep{fischetti2018deep,grimstad2019relu}. Stronger polyhedral descriptions include the exponential family of single-neuron convex hull facets \citep{anderson2020strong}, tightened multi-neuron relaxations \citep{tjandraatmadja2020convex}, lossless compression \citep{serra2020lossless}, dependency-based verification \citep{botoeva2020efficient}, and intermediate $P$-split disjunctive formulations interpolating between Big-$M$ ($P=1$) and the single-neuron ideal hull ($P=n$) using $O(P)$ auxiliary variables \citep{balas1998disjunctive,tsay2021partition,kronqvist2025psplit}; see \citet{huchette2023survey} for a comprehensive survey. Open-source modeling interfaces---including \texttt{OMLT} \citep{ceccon2022omlt}, \texttt{reluMIP} \citep{lueg2021relumip}, \texttt{JANOS} \citep{bergman2022janos}, and \texttt{PySCIPOpt-ML} \citep{turner2024pyscipoptml}---automate post-hoc encoding of fixed networks. For smooth activations (e.g., $\tanh$, sigmoid), \citet{schweidtmann2019deterministic} embed reduced-space McCormick relaxations inside the deterministic global solver \texttt{MAiNGO}. Unlike these approaches, \texttt{nmc} targets \emph{hybrid neural--bilinear MINLPs} where ReLU outputs multiply continuous decision variables.
+
+\paragraph{Relaxation-Aware Training and Bound Propagation.}
+Inducing ReLU stability during training via weight/activation regularization accelerates verification \citep{xiao2019training}, while stability- and sparsity-guided pruning reduces MILP size \citep{pham2026pruning} and Relaxation-Informed Training (RIT; \citealp{tsay2026rit}) directly penalizes Big-$M$ LP gaps. Our Two-Phase PTD extends this paradigm to polytope-sampled teacher-to-student distillation with exact affine normalization folding and low-LR recovery fine-tuning. For fast online bound propagation, linear relaxation methods---CROWN \citep{zhang2018crown}, DeepPoly \citep{singh2019abstract}, \texttt{auto\_LiRPA} \citep{xu2020automatic}, and $\beta$-CROWN \citep{wang2021betacrown,bunel2020branch}---propagate linear bounds back to the inputs. We seed CROWN with the live operational polytope $\mathcal{X}(\xi)$ and analytically subtract $-\alpha e_k^\top$ inside the backward linear map (\emph{Residual-CROWN}). For tighter bounds, OBBT \citep{gleixner2017three,badilla2023obbt} trades offline/online LP effort for smaller Big-$M$ constants; we introduce exact dual-primal ranking under strict millisecond budgets.
+
+\paragraph{Bilinear, Quadratic, and Multilinear Global Optimization.}
+Classical convexification of bilinear terms builds on McCormick envelopes \citep{mccormick1976computability,alkhayyal1983jointly}, Reformulation--Linearization Technique (RLT) lifting \citep{sherali1990hierarchy}, $\alpha$BB convexification \citep{adjiman1998global}, polyhedral branch-and-cut \citep{tawarmalani2005polyhedral}, piecewise-linear/edge-concave relaxations \citep{misener2012global,castro2015tightening}, minimum-size Recursive McCormick Linearizations (RML; \citealp{cardonha2025recursive}), and multivariate McCormick relaxations for composite products sharing variables \citep{tsoukalas2014multivariate}. Adaptive partitioning solvers such as \texttt{Alpine} \citep{nagarajan2019adaptive} iteratively refine variable domains around incumbents to guarantee global convergence. Our Q-CDMR and \texttt{Q-CDMR-R} bridge these two worlds: lifting only the diagonal own-variable square $v^2$ with zero binaries via Kelley tangents \citep{kelley1960cutting} while recomputing partition-wise Residual-CROWN bounds on the residual $r = y - \alpha v$ inside a single-threaded MILP solver (\texttt{HiGHS}, \citealp{huangfu2018parallelizing}) competing directly against modern spatial B\&B (\texttt{SCIP 10.0}, \citealp{bolusani2024scip9}).
+
+% =============================================================================
+\section{The \texttt{neural-minlp-compiler} Architecture}
+\label{sec:method}
+
+\texttt{nmc} separates compilation into a one-time \emph{offline} stage and a live \emph{online} stage executed for each operational context $\xi$ (Algorithm~\ref{alg:nmc}).
+
+\begin{algorithm}[t]
+\caption{Offline/Online Compilation and Refinement in \texttt{neural-minlp-compiler} (\texttt{nmc})}
+\label{alg:nmc}
+\begin{algorithmic}[1]
+\State \textbf{Offline Input:} Reference model $f_{\mathrm{ref}}$, nominal polytope $\mathcal{X}$, symbolic objective $\Phi_0(v, y)$, sense, discrete set $\mathcal{D}$.
+\State Sample interior and boundary points $\{(x^{(i)}, f_{\mathrm{ref}}(x^{(i)}))\} \subset \mathcal{X}$ via Chebyshev-seeded Hit-and-Run.
+\State Distill compact ReLU student $\hat{f}_\phi$ via Two-Phase PTD (MSE + polytope-box IBP triangle height + $\ell_1$ sparsity + pruning/recovery); fold exact affine input/output standardization into $(W^{(0)}, b^{(0)}, W^{(L)}, b^{(L)})$.
+\State Run symbolic coupling analysis to classify linear, discrete Glover, favorable-curvature Q-CDMR, and unfavorable-curvature CD-MR terms and verify algebraic equivalence.
+\State Estimate uniform discrepancy $\hat{\varepsilon}$ over $\mathcal{X}$ via Hit-and-Run + multi-start PGD (or certify exact $\varepsilon$ via MILP when $f_{\mathrm{ref}}$ is ReLU).
+\State \textbf{Online Input:} Live context polytope $\mathcal{X}(\xi)$ (verify $\mathcal{X}(\xi) \subseteq \mathcal{X}$ via LP), time cap $T_{\max}$, OBBT budget $T_{\mathrm{OBBT}}$, target gap $\tau$.
+\State Compute polytope-seeded CROWN bounds $[L, U]$ on $\hat{f}_\phi$ over $\mathcal{X}(\xi)$; if $|\mathcal{N}_{\mathrm{unst}}|$ exceeds threshold, run exact dual-primal selective OBBT (Proposition~\ref{prop:obbt}) in a warm-started HiGHS LP for $\le T_{\mathrm{OBBT}}$.
+\State For each favorable-curvature bilinear coupling, solve the 1-D convex program (Lemma~\ref{lem:alpha}) for optimal $\alpha_i^*$ and Residual-CROWN bounds $[r_i^L(\alpha_i^*), r_i^U(\alpha_i^*)]$; for unfavorable-curvature couplings, compute conditional active-branch bounds $[v_{\mathrm{act}}^L, v_{\mathrm{act}}^U]$ for CD-MR.
+\State Assemble compiled MILP (with optional Theorem~\ref{thm:global_cert} safety shift $+L_{\Phi_k}\hat{\varepsilon}$); solve either single-shot (static Q-CDMR) or iteratively via \texttt{Q-CDMR-R} (Kelley tangents + adaptive partition-wise Residual-CROWN) until certified gap $\le \tau$ or $T_{\max}$.
+\end{algorithmic}
+\end{algorithm}
+
+\subsection{Two-Phase Polyhedral-Tight Distillation (PTD)}
+Training ReLU surrogates directly on unnormalized industrial variables (e.g., prices in $[5, 16]$ or power in $[1, 15]$ MW) causes dead neurons and poor accuracy. PTD trains in standardized coordinates while folding the exact affine input/output transform into $(W^{(0)}, b^{(0)})$ and $(W^{(L)}, b^{(L)})$ upon export---introducing zero extra MILP variables. In Phase~1 (75\% of epochs), PTD minimizes
+\[
+\mathcal{L}_{\mathrm{PTD}} = \mathcal{L}_{\mathrm{MSE}}(\hat{f}_\phi, f_{\mathrm{ref}}; \mathcal{X})
++ \lambda_{\mathrm{tri}} \sum_{\ell, j} \tilde{\omega}_{\ell j} \frac{[-L_{\ell j}]_+ [U_{\ell j}]_+}{[-L_{\ell j}]_+ + [U_{\ell j}]_+ + \epsilon}
++ \lambda_{1} \|W\|_1,
+\]
+where $[L_{\ell j}, U_{\ell j}]$ are differentiable IBP bounds seeded by the polytope's tight box $[x_L, x_U]$ and $\tilde{\omega}_{\ell j}$ is the normalized outgoing weight sensitivity. (Per Lemma~\ref{lem:psplit}, we omit any box sign-purity penalty.) In Phase~2 (25\% of epochs), weights with $|w| < 10^{-3}$ are pruned and a low-LR fine-tuning pass ($0.25\times$ LR with $0.5\lambda_{\mathrm{tri}}$) recovers holdout fidelity without re-destabilizing stabilized neurons.
+
+\subsection{Symbolic Coupling Pass: Q-CDMR, \texttt{Q-CDMR-R}, and Conditionally Coupled CD-MR}
+Given a symbolic polynomial expression over decision variables $v$ and neural outputs $y$, our SymPy-verified pass expands all monomials and routes each bilinear product $w_i = v_i \cdot y_i$ based on variable type and curvature sign:
+\begin{itemize}
+    \item \textbf{Discrete-Neural Products ($v \in \mathcal{D}$):} Exact Glover linearization \citep{glover1975improved} with zero approximation error.
+    \item \textbf{Favorable-Curvature Continuous Products (Q-CDMR \& \texttt{Q-CDMR-R}):} Whenever $v = x_k$ feeds into $\hat{f}_\phi$ with favorable curvature ($\omega_i \alpha_i \ge 0$ for minimization or $\omega_i \alpha_i \le 0$ for maximization), we decompose $y = \alpha^* v + r$ and $w = \alpha^* q + m$ with $q = v^2$ and $m = v \cdot r$. Here $\alpha^*$ is chosen by minimizing the convex error bound $\Psi_i(\alpha)$ (Lemma~\ref{lem:alpha}), $q = v^2$ is outer-approximated via its upper secant and $M$ lower tangents (\textbf{zero binary variables}), and $m = v \cdot r$ uses McCormick over tight \emph{Residual-CROWN} bounds $[r^L, r^U]$ computed by subtracting $\alpha^* e_k^\top$ inside the CROWN backward map before evaluating over $\mathcal{X}(\xi)$. In \texttt{Q-CDMR-R}, an outer refinement loop adds Kelley tangents at incumbent $\hat{v}_i$ and adaptively splits the active sub-interval of $v_i$ for top-error couplings, recomputing partition-wise Residual-CROWN bounds on each newly created sub-interval.
+    \item \textbf{Unfavorable-Curvature Continuous Products (Conditionally Coupled CD-MR):} When $\omega_i \alpha_i < 0$ (minimization), Q-CDMR tangents do not tighten the lower bound. Instead, CD-MR couples top-$k$ unstable last-layer neurons to their existing ReLU binaries $\sigma_j$ using conditional active/inactive bounds $[v_{\mathrm{act},j}^L, v_{\mathrm{act},j}^U]$ and $[v_{\mathrm{inact},j}^L, v_{\mathrm{inact},j}^U]$ (Eq.~\eqref{eq:cdmr_def}), intersected with the output-level McCormick envelope. For general $L$-layer ReLU networks, we compute these conditional bounds by back-propagating CROWN linear maps $a_{\mathrm{low},j}^\top x + c_{\mathrm{low},j} \le s_j(x) \le a_{\mathrm{up},j}^\top x + c_{\mathrm{up},j}$ for each selected last-layer pre-activation $s_j(x)$ and solving four $d$-variable LPs over $\mathcal{X}(\xi) \cap \{a_{\mathrm{up},j}^\top x + c_{\mathrm{up},j} \ge 0\}$ (active branch) and $\mathcal{X}(\xi) \cap \{a_{\mathrm{low},j}^\top x + c_{\mathrm{low},j} \le 0\}$ (inactive branch), reducing to $O(d)$ closed-form box propagation when $\mathcal{X}(\xi)$ has no linear coupling inequalities $A(\xi)x + B(\xi)z \le b(\xi)$ (total overhead $<2$\,ms per instance).
+\end{itemize}
+
+% =============================================================================
+\input{theory.tex}
+
+% =============================================================================
+\section{Computational Experiments}
+\label{sec:experiments}
+
+All experiments run single-threaded on an Apple Silicon workstation (ARM64, 12 CPU cores, 32 GB RAM) using PyTorch~2.15.0 for offline distillation and open-source \texttt{HiGHS 1.16.1} (\texttt{highspy}), \texttt{SCIP 10.0} (\texttt{PySCIPOpt 6.3.0}), and \texttt{OMLT 1.2.2} (\texttt{Pyomo 6.11.0}). For strict solver-level fairness, \texttt{SCIP 10.0} receives the \emph{exact same} PTD + Polytope-CROWN student network and neuron bounds as \texttt{nmc}. The \texttt{OLS Linear Surrogate (MIQP)} baseline embeds ordinary linear regression directly into \texttt{SCIP 10.0}; because cross-unit linear cost couplings induce indefinite bilinear terms $u_{k,t} u_{j,t}$, the resulting problem is a nonconvex MIQP. Online wall-clock times include all bound propagation, optimal-$\alpha^*$ search, Residual-CROWN, and selective OBBT preparation (reported separately in Table~\ref{tab:main_results}). Complete problem formulations, hyperparameters, and our 10{,}000-sample $\hat{\varepsilon}$ audit appear in Appendices~\ref{app:formulations}--\ref{app:hyperparams}.
+
+\subsection{Non-Degenerate Benchmark Suites and Surrogate Necessity}
+To ensure neural surrogates are genuinely required rather than replaceable by linear/quadratic regression, we enforce a surrogate-necessity check on all industrial suites (Table~\ref{tab:main_results} and Appendix~\ref{app:formulations}):
+\begin{itemize}
+    \item \textbf{Suites A1 ($T=6$) \& A2 ($T=12$) --- Valve-Point Energy Dispatch MPC:} 3 training seeds $\times$ 5 online contexts (15 instances each). Ordinary linear regression ($R^2 \approx 0.79$) and degree-2 polynomial regression ($R^2 \approx 0.93$) fail to capture valve-point ripples, feeder thermal kinks, and battery DoD cliffs, whereas $(24, 24)$ PTD ReLU students achieve holdout $R^2 > 0.996$ with 19--29 genuinely unstable neurons per period (134--296 mean binaries across the horizon; offline PTD takes $<2.5$\,s).
+    \item \textbf{Suite B1 --- 10-SKU, 4-Period Nonlinear Markdown Pricing:} 3 seeds $\times$ 5 contexts (15 instances). Multi-tier psychological price-ending cliffs and cross-SKU comparison-shopping kinks yield OLS $R^2 = 0.967$ and quadratic $R^2 = 0.976$, while $(28, 28)$ PTD students achieve $R^2 > 0.991$ (halving unexplained variance vs.\ quadratic) with 84--87 unstable binaries across the 4-period horizon.
+    \item \textbf{Suite C1 --- 6D Nonconvex Pure-ReLU (20 instances):} Minimizes $c(\xi)^\top x + \hat{f}(x)$ over 8 coupled linear constraints, directly benchmarking \texttt{OMLT 1.2.2} Big-$M$ (with full LP and MIP gaps), Vanilla Big-$M$, Vanilla $P$-split ($P=3$), Tsay RIT with matched Polytope-CROWN, and \texttt{nmc}, with all root LP gaps measured against a common reference optimum $z^*$.
+    \item \textbf{Suites D1 \& D2 --- Unfavorable-Curvature Procurement (20 + 15 instances):} Minimizes $\sum_{k=1}^4 v_k y_k(v)$ with concave economies-of-scale unit costs ($\partial y_k/\partial v_k < 0$), evaluating conditionally coupled CD-MR (Proposition~\ref{prop:cdmr}) on both 1-hidden-layer (D1) and general 2-hidden-layer cross-coupled (D2) ReLU networks against sequential McCormick and unfavorable-sign Q-CDMR.
+\end{itemize}
+
+\subsection{Main Multi-Seed Results, Feasibility Rates, and Certified MINLP Gaps}
+Tables~\ref{tab:main_results}--\ref{tab:suite_cd} and Figure~\ref{fig:dolan_more} report performance across all suites. Every method is evaluated by its feasible-incumbent rate (\texttt{Feas.}) and its \textbf{certified surrogate MINLP gap} $\frac{|\mathrm{UB} - \mathrm{LB}|}{|\mathrm{UB}| + 10^{-6}}$ comparing its valid global dual bound against its incumbent evaluated on the \emph{exact} surrogate MINLP $J_\phi(\hat{x}, \hat{z})$ (conditional on feasible instances), alongside true ground-truth objective $J_{\mathrm{true}}(\hat{x}, \hat{z})$ and realized bilinear relaxation error. \texttt{Root Gap} is computed relative to each formulation's own problem reference optimum $z^*$ (common best-known $z^*_{\mathrm{PTD}}$ for unshifted PTD variants; own surrogate optimum for B3 and Safety Shift), guaranteeing \texttt{Root Gap} $\ge$ \texttt{Cert.\ Gap}.
+
+\input{tables/main_results.tex}
+\input{tables/suite_cd_results.tex}
+
+\begin{figure}[t]
+    \centering
+    \includegraphics[width=\textwidth]{figures/dolan_more_profiles.pdf}
+    \caption{Dolan--Mor\'e performance profiles \citep{dolan2002benchmarking} across Suites A (Energy MPC, certified MINLP gap), B1 (10-SKU Pricing, certified MINLP gap), and C1 (6D Nonconvex Pure-ReLU, wall-clock solve time including OMLT 1.2).}
+    \label{fig:dolan_more}
+\end{figure}
+
+Key empirical findings (paired two-sided Wilcoxon signed-rank tests are computed on both the common feasible subset and all-instance rank-penalized scores):
+\begin{enumerate}
+    \item \textbf{Neural Surrogates Beat Nonconvex Linear MIQP on Ground Truth:} On Suites A1 and A2, the OLS MIQP baseline incurs true dispatch costs of \$\objAoneOLSMIQP{} and \$\objAtwoOLSMIQP{}---\$1{,}050 to \$1{,}995/horizon worse than \texttt{NMC Q-CDMR} (\$\objAoneOursQCDMRStatic{} and \$\objAtwoOursQCDMRStatic{}) because linear regression misses valve-point and feeder-congestion kinks.
+    \item \textbf{Suite A1 ($T=6$, 2\,s and 6\,s Budgets):} At 2\,s, \texttt{NMC Q-CDMR} achieves 15/15 feasibility and cuts certified MINLP gap to \textbf{\gapAoneOursQCDMRStatic} vs.\ \gapAoneBThreeTsayRITCR{} (\texttt{Tsay RIT + Poly-CROWN}, $p = 6.1\times 10^{-5}$, $n=15$) and \gapAoneBFourSCIPTenTwoS{} (\texttt{SCIP 10.0} 2\,s, 14/15 feasible, $p = 1.2\times 10^{-4}$ common / $6.1\times 10^{-5}$ penalized), saving \$3{,}690/horizon in true dispatch cost vs.\ \texttt{SCIP 10.0} (2\,s). Two transparent tradeoffs emerge: \texttt{Tsay RIT + Poly-CROWN} attains a slightly lower mean true cost (\$\objAoneBThreeTsayRITCR{} vs.\ \$\objAoneOursQCDMRStatic{} Static and \$\objAoneOursQCDMRR{} Refine) despite a wider certified gap, and at 6\,s \texttt{SCIP 10.0} attains a slightly tighter certified gap (\gapAoneBFourSCIPTenRef{} vs.\ \gapAoneOursQCDMRR{}, $p = 0.45$, not statistically different) while \texttt{Q-CDMR-R} saves \$1{,}552/horizon in true dispatch cost (\$\objAoneOursQCDMRR{} vs.\ \$\objAoneBFourSCIPTenRef{}).
+    \item \textbf{Suite A2 ($T=12$, Reconciling Survivorship Bias):} Under the tight 2\,s cap with 296 unstable ReLUs, \texttt{Tsay RIT + Poly-CROWN} (\feasAtwoBThreeTsayRITCR) and \texttt{NMC Q-CDMR (2 s)} (\feasAtwoOursQCDMRStatic) find feasible incumbents only on easier instances (explaining their Figure~\ref{fig:dolan_more} plateaus), whereas \texttt{NMC Q-CDMR-R (6 s)} achieves \textbf{15/15 (100\%) feasibility} with \gapAtwoOursQCDMRR{} certified gap vs.\ \gapAtwoBFourSCIPTenRef{} for \texttt{SCIP 10.0 (6 s)} ($p = 6.1\times 10^{-5}$, saving \$1{,}186/horizon). On the exact 7/15 common feasible subset, \texttt{Q-CDMR-R} strictly outperforms \texttt{Q-CDMR (2 s)} on both certified gap (\aTwoCommonRefineGap{} vs.\ \aTwoCommonStaticGap) and dual bound (\aTwoCommonRefineDual{} vs.\ \aTwoCommonStaticDual), confirming that the apparent 40.0\% vs.\ 43.1\% gap inversion in Table~\ref{tab:main_results} is purely due to survivorship bias on the 8 harder instances.
+    \item \textbf{Suite B1 (10-SKU Pricing) and Ground-Truth Feasibility via Safety Shift:} At 2\,s (15/15 feasible for all PTD/RIT/SCIP methods), \texttt{NMC Q-CDMR} cuts certified gap to \textbf{\gapBoneOursQCDMRStatic} vs.\ \gapBoneBThreeTsayRITCR{} (\texttt{Tsay RIT + Poly-CROWN}, $2.1\times$ tighter, $p = 6.1\times 10^{-5}$) and \gapBoneBFourSCIPTenTwoS{} (\texttt{SCIP 10.0} 2\,s, $3.0\times$ tighter, $p = 6.1\times 10^{-5}$). At 6\,s, \texttt{Q-CDMR-R} drives the gap to \textbf{\gapBoneOursQCDMRR} ($2.6\times$ tighter than \texttt{SCIP 10.0} 6\,s at \gapBoneBFourSCIPTenRef{}, $p = 6.1\times 10^{-5}$) with highest true revenue (\$\objBoneOursQCDMRR{} $\pm$ \sdBoneOursQCDMRR{} vs.\ \$\objBoneBFourSCIPTenRef{} for \texttt{SCIP 10.0}). Without safety shifting, unshifted methods incur mean maximum ground-truth inventory violations of 9.08 units (\texttt{Tsay RIT}), 6.02 units (\texttt{SCIP 10.0}), and 8.22 units (\texttt{Q-CDMR 2 s}). Solving the $+\hat{\varepsilon}$-tightened primal model (\texttt{NMC Q-CDMR + Safety Shift}, without running a separate $-\hat{\varepsilon}$ dual solve within the 2\,s budget) reduces ground-truth inventory violations to \textbf{0.00} across all 15 instances while still exceeding \texttt{SCIP 10.0}'s true revenue (\$\objBoneOursQCDMRSafeShift{} vs.\ \$\objBoneBFourSCIPTenRef{}).
+    \item \textbf{Pure-ReLU Consistency (C1) and 1-/2-Layer Unfavorable-Curvature CD-MR (D1 \& D2):} On Suite~C1, \texttt{OMLT 1.2 Big-$M$} matches Vanilla Big-$M$'s 288.0\% root LP gap (8/20 feasible, 579.7\% MIP gap), Vanilla $P$-split tightens the root gap to 131.3\% (confirming Lemma~\ref{lem:psplit}), and \texttt{nmc} (20/20 feasible, 0.255\,s, 35.8\% root gap, $-2.125$ true obj.) outperforms all baselines. On Suites~D1 (1-layer) and D2 (2-hidden-layer), unfavorable-sign Q-CDMR matches sequential McCormick (6.9\% and 8.2\% MIP dual gaps), whereas conditionally coupled \texttt{CD-MR} cuts the MIP dual gap by \textbf{2.3$\times$} on D1 (to \textbf{3.0\%}) and \textbf{2.9$\times$} on D2 (to \textbf{2.8\%}, while also tightening the root LP gap from 10.0\% to 9.2\%, at only 1.45\,ms conditional-bound overhead). On D1, the root LP gap remains 8.3\% because the retained output-level McCormick facet binds at the fractional root LP optimum where opposite-sign neurons sit on Big-$M$ upper envelopes; tightening activates at integer branch nodes ($\sigma_j \in \{0, 1\}$), where inactive neurons vanish and active neurons enforce the shrunk conditional box $[v_{\mathrm{act},j}^L, v_{\mathrm{act},j}^U]$.
+\end{enumerate}
+
+\subsection{Factorial Component Ablation and Optimal $\alpha^*$ Verification}
+Table~\ref{tab:ablation} and Figure~\ref{fig:ablation} present an 8-way factorial ablation on Suites A1 and B1 (15 instances each) under a uniform \textbf{2.0\,s wall-clock cap}. Rather than claiming uniform monotonicity across every pair, the ablation exposes two illuminating structural interactions:
+\begin{itemize}
+    \item \textbf{Why Optimal $\alpha^*$ (Lemma~\ref{lem:alpha}) Is Essential:} On Suite~A1's oscillatory valve-point surface, naive average-Jacobian $\alpha$ slightly \emph{degrades} Q-CDMR relative to sequential McCormick (45.2\% vs.\ 44.7\% gap; \$15{,}912 vs.\ \$15{,}497 true cost). Replacing it with Lemma~\ref{lem:alpha}'s 1-D convex $\alpha^*$ rescues Q-CDMR immediately, cutting A1 gap from 45.2\% to \textbf{37.4\%} (jumping the dual bound from 8{,}638 to 9{,}705) and B1 gap from 19.8\% to \textbf{14.3\%} (tightening the dual bound from 12{,}187 to 11{,}686) at $<30$\,ms overhead.
+    \item \textbf{Necessity of PTD + Q-CDMR Co-Design:} On unregularized Standard networks (224--288 unstable ReLUs), \texttt{Std + CROWN + Q-CDMR} improves feasibility on B1 (8/15 vs.\ 0/15 for Seq.\ McCormick) even though its zero-binary dual bound (17{,}946) is slightly looser than $n_{\mathrm{p}}=2$ piecewise McCormick (17{,}037); only combining PTD with Polytope-CROWN and Opt-$\alpha^*$ Q-CDMR achieves 15/15 feasibility and 14.3\% gap. Under the tight 2\,s cap, \texttt{Q-CDMR-R (2 s)} matches static Q-CDMR (37.5\% on A1, 14.2\% on B1), whereas multi-iteration gains materialize at 6--60\,s (Section~\ref{sec:convergence_exp}).
+\end{itemize}
+
+\input{tables/ablation_results.tex}
+
+\begin{figure}[t]
+    \centering
+    \includegraphics[width=\textwidth]{figures/ablation_study.pdf}
+    \caption{Factorial ablation under a 2.0\,s cap on Suite A1 (left) and Suite B1 (middle) reporting certified surrogate MINLP gap, and Suite D1 unfavorable-curvature MIP dual gap to exact $z^*$ (right) isolating conditionally coupled CD-MR.}
+    \label{fig:ablation}
+\end{figure}
+
+\subsection{60-Second Convergence Study and Structural Residual Regimes}
+\label{sec:convergence_exp}
+To empirically validate Theorem~\ref{thm:convergence} beyond real-time budgets, Figure~\ref{fig:convergence} tracks \texttt{Q-CDMR-R} (with progressive per-iteration time scheduling) against \texttt{SCIP 10.0} over a 60\,s horizon across 5 representative instances each of Suites A1 and B1. Two clear regimes emerge:
+\begin{itemize}
+    \item \textbf{Own-Slope-Dominated Regime (Suite B1, Pricing):} Because own-price elasticity dominates cross-SKU substitution, Residual-CROWN shrinks $[r^L, r^U]$ dramatically and partition-wise refinement drives \texttt{Q-CDMR-R}'s realized bilinear error down by $13.4\times$ (from \textbf{9.9\%} at 2\,s to \textbf{0.74\%} at 60\,s across 6 iterations), cutting the certified MINLP gap monotonically from \textbf{11.2\%} to \textbf{5.7\%}. In the tactical 2--10\,s window, \texttt{Q-CDMR-R} is $1.9\times$--$2.1\times$ tighter than \texttt{SCIP 10.0} (11.2\%--9.2\% vs.\ 21.0\%--19.0\%), while \texttt{SCIP 10.0}'s persistent spatial B\&B tree crosses over around 20\,s (reaching 3.5\% at 60\,s) once its presolve and cutting-plane loop amortize.
+    \item \textbf{Cross-Term-Dominated Regime (Suite A1, Energy MPC):} In Appendix~\ref{app:formulations}, $c^{\mathrm{true}}_k(u, s)$ contains large cross-variable battery SoC ($42[0.38-\tilde{s}]_+$) and feeder-congestion ($5.5[(C\tilde{u})_k - 2.6]_+$) terms independent of own dispatch $u_k$. While \texttt{Q-CDMR-R} still beats \texttt{SCIP 10.0} at 2--5\,s (38.2\% vs.\ 41.9\%) and cuts realized bilinear error by $2.5\times$ over 60\,s (from \textbf{37.4\%} to \textbf{14.7\%}, certified gap 38.2\% $\to$ 36.5\%), the residual $r_k(u, s)$ remains wide along non-own variables; consequently, the remaining $\approx 22\%$ portion of the 36.5\% certified gap at 60\,s reflects HiGHS's open MILP branch-and-bound gap as adaptive partition binaries are added (rather than unclosed bilinear error), whereas \texttt{SCIP 10.0}'s spatial B\&B closes the A1 dual bound faster after 10\,s (reaching 22.5\% at 60\,s). This structural contrast directly motivates extending Q-CDMR to multivariate quadratic cross-terms in future work.
+\end{itemize}
+
+\begin{figure}[t]
+    \centering
+    \includegraphics[width=0.96\textwidth]{figures/convergence_60s.pdf}
+    \caption{60-second convergence trajectories (mean over 5 instances each on Suites A1 and B1) comparing \texttt{Q-CDMR-R} certified MINLP gap and realized bilinear error against \texttt{SCIP 10.0} spatial B\&B.}
+    \label{fig:convergence}
+\end{figure}
+
+% =============================================================================
+\section{Conclusion}
+\label{sec:conclusion}
+
+We presented \texttt{neural-minlp-compiler}, a polyhedral-tight offline/online compilation and iterative refinement framework for hybrid neural--bilinear MINLPs. By pairing polytope-aware ReLU distillation with zero-binary Lifted Own-Variable Quadratic + Residual-CROWN envelopes (with convex optimal slope selection $\alpha^*$), conditionally coupled CD-MR for unfavorable-curvature terms, exact dual-primal selective OBBT, and the finitely convergent \texttt{Q-CDMR-R} refinement engine, \texttt{nmc} delivers rigorously certified dual bounds and strong ground-truth solutions on open-source solvers, backed by a qualification-free sandwich certificate. Future work includes extending Q-CDMR to multivariate quadratic cross-terms via low-rank spectral outer approximation and integrating branch-and-bound $\varepsilon$-certification for smooth non-ReLU teachers.
+
+\paragraph{Reproducibility and Code/Data Disclosure.}
+In accordance with the \emph{INFORMS Journal on Computing} Code and Data Disclosure policy, the complete replication package---\texttt{src/nmc/} (compiler, PTD, CROWN/OBBT, Q-CDMR-R, CD-MR), \texttt{tests/} (17 automated unit and theorem-verification tests), \texttt{experiments/} (one-command scripts for Suites A1--D2, ablations, and the 60\,s convergence study), and raw per-instance CSV logs---is publicly available at \url{https://github.com/zarifemrah/neural-minlp-compiler}.
+
+\bibliographystyle{plainnat}
+\bibliography{references}
+
+\input{appendix.tex}
+
+\end{document}

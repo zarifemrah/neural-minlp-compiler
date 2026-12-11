@@ -1,0 +1,21 @@
+\begin{table}[t]
+\centering
+\caption{Factorial Component Ablation on Suite A1 (Energy MPC) and Suite B1 (10-SKU Pricing), 15 Instances Each (3 Seeds $\times$ 5 Contexts), under a uniform \textbf{2.0\,s wall-clock cap}. Reports feasible-incumbent count (\texttt{Feas.}), Certified Surrogate MINLP Gap, Dual Bound, and True Ground-Truth Objective (conditional on feasible instances).}
+\label{tab:ablation}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lrrrrrrrr}
+\toprule
+Configuration & A1 Feas. & A1 Gap & A1 Dual & A1 True Cost & B1 Feas. & B1 Gap & B1 Dual & B1 True Rev. \\
+\midrule
+Standard + IBP + Seq. McCormick & 0/15 & -- & -24,417 & -- & 0/15 & -- & 29,994 & -- \\
+Standard + Poly-CROWN/OBBT + Seq. McC & 0/15 & -- & 190 & -- & 0/15 & -- & 17,037 & -- \\
+PTD + IBP + Seq. McCormick & 15/15 & 154.8\% & -8,881 & 16,109.2 & 15/15 & 138.6\% & 21,110 & 8,882.1 \\
+PTD + Poly-CROWN/OBBT + Seq. McC & 15/15 & 44.7\% & 8,587 & 15,496.8 & 13/15 & 32.6\% & 12,613 & 9,962.1 \\
+Standard + Poly-CROWN/OBBT + Q-CDMR & 0/15 & -- & 2,449 & -- & 8/15 & 82.6\% & 17,946 & 10,365.2 \\
+PTD + Poly-CROWN + Q-CDMR (Avg-Jac $\alpha$) & 15/15 & 45.2\% & 8,638 & 15,912.4 & 15/15 & 19.8\% & 12,187 & 10,490.9 \\
+\textbf{PTD + Poly-CROWN + Q-CDMR (Opt $\alpha^*$)} & 15/15 & 37.4\% & 9,705 & 15,618.0 & 15/15 & 14.3\% & 11,686 & 10,405.4 \\
+\textbf{Full NMC Q-CDMR-R (2 s Cap)} & 15/15 & 37.5\% & 9,690 & 15,619.7 & 15/15 & 14.2\% & 11,637 & 10,391.7 \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
