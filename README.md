@@ -3,7 +3,7 @@
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25107108.svg)](https://doi.org/10.5281/zenodo.25107108)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Preprint PDF](https://img.shields.io/badge/Preprint-PDF-b31b1b.svg)](paper/main.pdf)
-[![Blog](https://img.shields.io/badge/Blog-openTHEORIE-f57c00.svg)](http://www.opentheorie.org/)
+[![Blog](https://img.shields.io/badge/Blog-openTHEORIE-f57c00.svg)](http://www.opentheorie.org/2026/12/making-ai-decisions-fast-and.html)
 
 **Certified Polyhedral-Tight Compilation and Iterative Refinement for Hybrid Neural–Bilinear MINLPs**
 
