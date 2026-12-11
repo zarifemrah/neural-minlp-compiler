@@ -1,0 +1,117 @@
+<div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; line-height: 1.68; color: #1e293b; max-width: 780px; margin: 0 auto;">
+
+<p style="font-size: 14px; color: #475569; margin-bottom: 16px;">
+  <strong>Quick Links:</strong>
+  <a href="https://doi.org/10.5281/zenodo.25107108" style="color: #0d9488; text-decoration: none; font-weight: 600;">Preprint PDF (Zenodo DOI)</a> &middot;
+  <a href="https://github.com/zarifemrah/neural-minlp-compiler" style="color: #0d9488; text-decoration: none; font-weight: 600;">Open-Source Code (GitHub)</a> &middot;
+  <a href="https://github.com/zarifemrah/neural-minlp-compiler/blob/main/docs/CASUAL_EXPLAINER.md" style="color: #0d9488; text-decoration: none; font-weight: 600;">30-Second Explainer</a>
+</p>
+
+<div style="text-align: center; margin: 18px 0 24px 0;">
+  <img src="https://raw.githubusercontent.com/zarifemrah/neural-minlp-compiler/main/docs/images/blog_hero_nmc.png" alt="Neural-to-MINLP Compiler Hero Illustration" style="width: 100%; border-radius: 10px; border: 1px solid #e2e8f0;" />
+</div>
+
+<div style="background-color: #f0fdfa; border-left: 4px solid #0d9488; padding: 16px 20px; border-radius: 6px; margin-bottom: 26px;">
+  <p style="margin: 0; font-size: 15.5px; color: #0f172a;">
+    <strong>The Short Version (Plain-English Summary):</strong> Modern AI models are great at predicting nonlinear real-world behavior&mdash;like retail demand cliffs or battery wear curves&mdash;but when you plug them into an optimization solver that multiplies a decision by an AI prediction (such as <code>price &times; demand</code> or <code>power &times; cost</code>), standard solvers stall. We built <code>neural-minlp-compiler</code> (<code>nmc</code>), an open-source framework that co-designs the neural network and its mathematical relaxation together: it distills a compact network inside the real operating rules, peels off the dominant 1D quadratic curve with zero extra binary switches using a convex optimal slope, bounds only the tiny leftover residual, and adds a provable safety buffer. Across 100 multi-seed benchmark instances on free open-source solvers (HiGHS and SCIP 10), <code>nmc</code> cuts optimality gaps by <strong>2&times;&ndash;3&times;</strong> in 2&ndash;6 seconds on 10-product pricing, eliminates real-world inventory violations completely (<strong>0.00</strong> stockouts), and beats simple linear models by <strong>$1,050&ndash;$1,995 per dispatch cycle</strong> on power-grid energy management.
+  </p>
+</div>
+
+<h2 style="color: #0f172a; border-bottom: 1px solid #e2e8f0; padding-bottom: 6px;">Why Naive &ldquo;AI Inside Optimization&rdquo; Stalls</h2>
+
+<p>When you embed a standard ReLU neural network inside a Mixed-Integer Nonlinear Program (MINLP) using off-the-shelf toolkits (<code>OMLT</code>, <code>reluMIP</code>, <code>PySCIPOpt-ML</code>), two structural bottlenecks collide:</p>
+
+<ol style="padding-left: 22px;">
+  <li style="margin-bottom: 8px;"><strong>Hundreds of uncertain yes/no switches:</strong> Every unstable ReLU neuron becomes a binary variable. Across a multi-period horizon, an unregularized network encoded with box bounds easily spawns <strong>224&ndash;576 binary switches</strong>.</li>
+  <li style="margin-bottom: 8px;"><strong>Bilinear nonconvexity (<code>decision &times; AI prediction</code>):</strong> Multiplying <code>price &times; demand(price)</code> or <code>power &times; cost(power)</code> creates a curved surface. Wrapping it in loose flat boxes (sequential McCormick envelopes) leaves huge relaxation gaps, while spatial branch-and-bound (SCIP) struggles in tight 2&ndash;6 second windows.</li>
+</ol>
+
+<p>In our non-degenerate benchmarks, vanilla Big-<em>M</em> and <em>P</em>-split compilation with box bounds failed to find even a single feasible solution (<strong>0/15</strong>) within 2 seconds on both energy dispatch and 10-SKU pricing.</p>
+
+<h2 style="color: #0f172a; border-bottom: 1px solid #e2e8f0; padding-bottom: 6px; margin-top: 28px;">Four Core Ideas Inside <code>nmc</code></h2>
+
+<div style="text-align: center; margin: 18px 0 22px 0;">
+  <img src="https://raw.githubusercontent.com/zarifemrah/neural-minlp-compiler/main/docs/images/blog_comparison_nmc.png" alt="Naive Loose Relaxation vs Polyhedral-Tight Compilation" style="width: 100%; border-radius: 10px; border: 1px solid #e2e8f0;" />
+</div>
+
+<ul style="padding-left: 22px;">
+  <li style="margin-bottom: 10px;"><strong>1. Two-Phase Polyhedral-Tight Distillation (PTD):</strong> Instead of training over an unconstrained box, we distill a compact ReLU student directly inside the operational polytope, folding exact input/output standardization into the first and last weight matrices (zero extra MILP variables) and cutting unstable neurons roughly in half while keeping holdout <em>R</em><sup>2</sup> = 0.991&ndash;0.997.</li>
+  <li style="margin-bottom: 10px;"><strong>2. Peeling Off the Clean Parabola (<code>Q-CDMR</code> with Convex Optimal &alpha;<sup>*</sup>) &amp; Convergent Refinement (<code>Q-CDMR-R</code>):</strong> For favorable-curvature products, we decompose <em>v &middot; y = &alpha;<sup>*</sup>v<sup>2</sup> + v &middot; r</em>, approximate <em>v</em><sup>2</sup> with linear tangent cuts (<strong>zero extra binaries</strong>), cancel &minus;&alpha;<sup>*</sup> analytically inside the backward CROWN linear map (<strong>Residual-CROWN</strong>), and solve a 1-D convex program for the optimal slope &alpha;<sup>*</sup>. Wrapping this inside an adaptive Kelley-cut and partition-wise Residual-CROWN loop (<code>Q-CDMR-R</code>) certifies global optimality on the surrogate MINLP.</li>
+  <li style="margin-bottom: 10px;"><strong>3. Conditionally Coupled <code>CD-MR</code> for Unfavorable Curvature:</strong> When curvature bends the &ldquo;wrong&rdquo; way (such as economies-of-scale volume discounts), we proved naive single-neuron disaggregation collapses identically to sequential McCormick&mdash;whereas multi-layer CROWN conditional active/inactive bounds (&lt;2 ms) strictly tighten the relaxation with zero extra binaries.</li>
+  <li style="margin-bottom: 10px;"><strong>4. Exact Dual-Primal OBBT &amp; Qualification-Free Safety Guarantees:</strong> Online, <code>nmc</code> runs polytope-CROWN plus 15 ms of exact dual-primal selective OBBT in HiGHS. Offline, we audit worst-case discrepancy &epsilon;&#770; and apply a safety shift guaranteeing <strong>100% true ground-truth constraint feasibility</strong>.</li>
+</ul>
+
+<h2 style="color: #0f172a; border-bottom: 1px solid #e2e8f0; padding-bottom: 6px; margin-top: 28px;">Benchmark Highlights (100 Multi-Seed Instances, Open-Source HiGHS &amp; SCIP 10)</h2>
+
+<div style="overflow-x: auto; margin: 16px 0 22px 0;">
+<table style="width: 100%; border-collapse: collapse; font-size: 13.5px;">
+  <thead>
+    <tr style="background-color: #0f172a; color: #ffffff; text-align: left;">
+      <th style="padding: 10px 12px; border: 1px solid #cbd5e1;">Benchmark Suite</th>
+      <th style="padding: 10px 12px; border: 1px solid #cbd5e1;">Key Baseline (Gap / True Obj.)</th>
+      <th style="padding: 10px 12px; border: 1px solid #cbd5e1;"><code>nmc</code> Result (Gap / True Obj.)</th>
+      <th style="padding: 10px 12px; border: 1px solid #cbd5e1;">Key Takeaway</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr style="background-color: #ffffff;">
+      <td style="padding: 9px 12px; border: 1px solid #e2e8f0;"><strong>B1: 10-SKU Pricing (2 s)</strong></td>
+      <td style="padding: 9px 12px; border: 1px solid #e2e8f0;">SCIP 10 (42.5% / $9,022.6)<br/>Tsay RIT+CR (29.6% / $10,229.2)</td>
+      <td style="padding: 9px 12px; border: 1px solid #e2e8f0;"><strong>NMC Q-CDMR</strong><br/>(<strong>14.3%</strong> / <strong>$10,405.4</strong>)</td>
+      <td style="padding: 9px 12px; border: 1px solid #e2e8f0;"><strong>2.1&times;&ndash;3.0&times; tighter</strong> gap (<em>p</em> = 6.1&times;10<sup>&minus;5</sup>)</td>
+    </tr>
+    <tr style="background-color: #f8fafc;">
+      <td style="padding: 9px 12px; border: 1px solid #e2e8f0;"><strong>B1: 10-SKU Pricing (6 s)</strong></td>
+      <td style="padding: 9px 12px; border: 1px solid #e2e8f0;">SCIP 10 (31.0% / $9,022.6)</td>
+      <td style="padding: 9px 12px; border: 1px solid #e2e8f0;"><strong>NMC Q-CDMR-R</strong><br/>(<strong>12.0%</strong> / <strong>$10,479.8</strong>)</td>
+      <td style="padding: 9px 12px; border: 1px solid #e2e8f0;"><strong>2.6&times; tighter</strong>; <strong>0.00</strong> stockouts w/ safety shift</td>
+    </tr>
+    <tr style="background-color: #ffffff;">
+      <td style="padding: 9px 12px; border: 1px solid #e2e8f0;"><strong>A1: Energy MPC (<em>T</em>=6, 2 s)</strong></td>
+      <td style="padding: 9px 12px; border: 1px solid #e2e8f0;">SCIP 10 (55.1% / $19,300.4)<br/>OLS MIQP ($16,660.0)</td>
+      <td style="padding: 9px 12px; border: 1px solid #e2e8f0;"><strong>NMC Q-CDMR</strong><br/>(<strong>37.3%</strong> / <strong>$15,610.5</strong>)</td>
+      <td style="padding: 9px 12px; border: 1px solid #e2e8f0;">Saves <strong>$3,690</strong> vs. 2 s SCIP 10 &amp; <strong>$1,050</strong> vs. OLS</td>
+    </tr>
+    <tr style="background-color: #f8fafc;">
+      <td style="padding: 9px 12px; border: 1px solid #e2e8f0;"><strong>A2: Energy MPC (<em>T</em>=12, 6 s)</strong></td>
+      <td style="padding: 9px 12px; border: 1px solid #e2e8f0;">SCIP 10 (52.7% / $34,029.3)</td>
+      <td style="padding: 9px 12px; border: 1px solid #e2e8f0;"><strong>NMC Q-CDMR-R</strong><br/>(<strong>43.1%</strong> / <strong>$32,843.2</strong>)</td>
+      <td style="padding: 9px 12px; border: 1px solid #e2e8f0;"><strong>15/15 (100%)</strong> feasible; saves <strong>$1,186</strong></td>
+    </tr>
+    <tr style="background-color: #ffffff;">
+      <td style="padding: 9px 12px; border: 1px solid #e2e8f0;"><strong>C1: 6D Pure-ReLU (2 s)</strong></td>
+      <td style="padding: 9px 12px; border: 1px solid #e2e8f0;">OMLT 1.2 Big-<em>M</em> (8/20 feas., 288.0% root gap)</td>
+      <td style="padding: 9px 12px; border: 1px solid #e2e8f0;"><strong>NMC</strong> (<strong>20/20 feas.</strong>, 0.255 s, <strong>35.8%</strong> root gap)</td>
+      <td style="padding: 9px 12px; border: 1px solid #e2e8f0;">Clean hierarchy &amp; best true objective</td>
+    </tr>
+    <tr style="background-color: #f8fafc;">
+      <td style="padding: 9px 12px; border: 1px solid #e2e8f0;"><strong>D1 &amp; D2: Unfavorable Curv.</strong></td>
+      <td style="padding: 9px 12px; border: 1px solid #e2e8f0;">Seq. McCormick (6.9% / 8.2% MIP dual gap)</td>
+      <td style="padding: 9px 12px; border: 1px solid #e2e8f0;"><strong>Coupled CD-MR</strong> (<strong>3.0%</strong> / <strong>2.8%</strong> dual gap)</td>
+      <td style="padding: 9px 12px; border: 1px solid #e2e8f0;"><strong>2.3&times;&ndash;2.9&times; tighter</strong> in &lt;1.5 ms (0 extra binaries)</td>
+    </tr>
+  </tbody>
+</table>
+</div>
+
+<h3 style="color: #0f172a; margin-top: 24px;">Ablation &amp; 60-Second Convergence Regimes</h3>
+
+<p>Our 8-way ablation shows that on oscillatory valve-point energy costs, naive average-Jacobian slopes slightly <em>degrade</em> Q-CDMR (45.2% vs. 44.7%), whereas our convex optimal slope &alpha;<sup>*</sup> immediately rescues it (37.4% on A1; 14.3% on B1).</p>
+
+<div style="text-align: center; margin: 14px 0 22px 0;">
+  <img src="https://raw.githubusercontent.com/zarifemrah/neural-minlp-compiler/main/paper/figures/ablation_study.png" alt="Factorial Ablation and CD-MR Results" style="width: 100%; border-radius: 8px; border: 1px solid #e2e8f0;" />
+</div>
+
+<p>Tracking <code>Q-CDMR-R</code> vs. SCIP 10.0 out to <strong>60 seconds</strong> reveals a clear structural crossover: on own-slope-dominated pricing (Suite B1), <code>Q-CDMR-R</code> cuts bilinear error <strong>13.4&times;</strong> (9.9% &rarr; 0.74%) and dominates the tactical <strong>2&ndash;10 s</strong> window (11.2%&ndash;9.2% vs. 21.0%&ndash;19.0%), while SCIP 10.0&rsquo;s persistent spatial B&amp;B tree overtakes after 10&ndash;20 s&mdash;especially on cross-term-dominated Suite A1.</p>
+
+<div style="text-align: center; margin: 14px 0 24px 0;">
+  <img src="https://raw.githubusercontent.com/zarifemrah/neural-minlp-compiler/main/paper/figures/convergence_60s.png" alt="60-Second Convergence Study" style="width: 100%; border-radius: 8px; border: 1px solid #e2e8f0;" />
+</div>
+
+<div style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 14px 18px; margin-top: 24px; font-size: 14.5px;">
+  <strong>Explore the Full Research:</strong>
+  <a href="https://doi.org/10.5281/zenodo.25107108" style="color: #0d9488; font-weight: 600; text-decoration: none;">24-Page Preprint (Zenodo DOI: 10.5281/zenodo.25107108)</a> &middot;
+  <a href="https://github.com/zarifemrah/neural-minlp-compiler" style="color: #0d9488; font-weight: 600; text-decoration: none;">GitHub Repository &amp; One-Command Replication</a>
+</div>
+
+</div>
