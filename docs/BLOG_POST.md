@@ -1,6 +1,6 @@
 # Making AI Decisions Fast *and* Certifiably Reliable: Inside `neural-minlp-compiler`
 
-**Quick Links:** [Preprint PDF (Zenodo DOI: 10.5281/zenodo.25107108)](https://doi.org/10.5281/zenodo.25107108) · [Open-Source Code (GitHub)](https://github.com/zarifemrah/neural-minlp-compiler) · [30-Second Casual Explainer](https://github.com/zarifemrah/neural-minlp-compiler/blob/main/docs/CASUAL_EXPLAINER.md)
+**Quick Links:** [Preprint PDF (Zenodo DOI: 10.5281/zenodo.25107108)](https://doi.org/10.5281/zenodo.25107108) · [Open-Source Code (GitHub)](https://github.com/zarifemrah/neural-minlp-compiler)
 
 ![Neural-to-MINLP Compiler Hero Illustration](https://raw.githubusercontent.com/zarifemrah/neural-minlp-compiler/main/docs/images/blog_hero_nmc.png)
 

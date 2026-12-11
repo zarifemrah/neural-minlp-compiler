@@ -38,7 +38,7 @@ neural-minlp-compiler/
 │   └── teachers/     # Non-degenerate benchmark generators (Suites A1/A2, B1, C1)
 ├── tests/            # 17 automated unit & symbolic/numerical theorem-verification tests
 ├── experiments/      # Multi-seed runners, 60s convergence study, and table/figure generators
-├── docs/             # Plain-English blog post, casual explainer, and editorial visuals
+├── docs/             # Plain-English blog post and editorial visuals
 ├── paper/            # LaTeX manuscript (main.tex, theory.tex, appendix.tex, references.bib) & main.pdf
 └── LICENSE           # MIT License
 ```
